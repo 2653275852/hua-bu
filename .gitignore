@@ -5,7 +5,9 @@
 *.pem
 *.key
 *secret*
-*token*
+# Do not use a broad token pattern: `tokendance` is application source.
+*.token
+*.tokens
 *password*
 
 # Dependencies and generated output
