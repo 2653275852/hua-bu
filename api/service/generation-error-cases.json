@@ -1,0 +1,142 @@
+[
+  {
+    "name": "oom",
+    "raw": "torch.OutOfMemoryError: CUDA out of memory at /data2/private.py token=secret-value",
+    "code": "GPU_MEMORY"
+  },
+  {
+    "name": "comfy event",
+    "raw": "[[\"execution_start\", {\"prompt\": \"timeout\"}], [\"execution_error\", {\"exception_type\": \"torch.OutOfMemoryError\", \"exception_message\": \"Allocation failed\", \"current_inputs\": {\"prompt\": \"API key secret-value\"}}]]",
+    "code": "GPU_MEMORY"
+  },
+  {
+    "name": "ignore input text",
+    "raw": "{\"error\": {\"message\": \"unsupported failure\"}, \"current_inputs\": {\"prompt\": \"out of memory\"}}",
+    "code": "GENERATION_FAILED"
+  },
+  {
+    "name": "nested provider",
+    "raw": "{\"error\":{\"code\":\"insufficient_quota\",\"message\":\"provider account empty\"}}",
+    "code": "PROVIDER_QUOTA"
+  },
+  {
+    "name": "rate limit",
+    "raw": "HTTP 429 too many requests",
+    "code": "PROVIDER_BUSY"
+  },
+  {
+    "name": "user limit",
+    "raw": "当前video任务已达到并发上限（10），请等待已有任务完成",
+    "code": "TASK_LIMIT"
+  },
+  {
+    "name": "credit",
+    "raw": "算力点不足",
+    "code": "CREDITS"
+  },
+  {
+    "name": "provider auth",
+    "raw": "HTTP 401 invalid API key sk-secret-value",
+    "code": "PROVIDER_AUTH"
+  },
+  {
+    "name": "local auth",
+    "raw": "请先登录",
+    "code": "LOGIN_REQUIRED"
+  },
+  {
+    "name": "preparation",
+    "raw": "提示词整理失败，尚未提交视频任务：第 2 句对白缺少本句说话人编号 (S2)",
+    "code": "PREPARE_SPEAKER"
+  },
+  {
+    "name": "storage",
+    "raw": "视频已生成，但保存对象存储失败：upload denied secret-value",
+    "code": "STORAGE"
+  },
+  {
+    "name": "audio reference",
+    "raw": "缺少参考音频 reference_audio is required",
+    "code": "REFERENCE_AUDIO"
+  },
+  {
+    "name": "subtitle",
+    "raw": "WhisperX 字幕处理失败 HTTP 500：<html>private trace</html>",
+    "code": "SUBTITLE"
+  },
+  {
+    "name": "timeout",
+    "raw": "context deadline exceeded",
+    "code": "TIMEOUT"
+  },
+  {
+    "name": "cancel",
+    "raw": "任务已停止",
+    "code": "CANCELLED"
+  },
+  {
+    "name": "html",
+    "raw": "<html>secret-value /data2/private.py</html>",
+    "code": "GENERATION_FAILED"
+  },
+  {
+    "name": "broken json",
+    "raw": "{\"error\":\"out of memory\"",
+    "code": "GENERATION_FAILED"
+  },
+  {
+    "name": "empty",
+    "raw": "",
+    "code": "GENERATION_FAILED"
+  },
+  {
+    "name": "provider balance is not user credits",
+    "raw": "TokenDance 余额不足，请充值后重试",
+    "code": "PROVIDER_QUOTA"
+  },
+  {
+    "name": "provider concurrency is not user cap",
+    "raw": "provider concurrency limit exceeded",
+    "code": "PROVIDER_BUSY"
+  },
+  {
+    "name": "prepare timeout retains cause",
+    "raw": "提示词整理失败，尚未提交视频任务：请求超时",
+    "code": "TIMEOUT"
+  },
+  {
+    "name": "provider content policies actual error",
+    "raw": "We are so sorry, but the prompt may violate our content policies. If you think we got it wrong, please retry or edit your prompt.",
+    "code": "CONTENT_REJECTED"
+  },
+  {
+    "name": "provider content policies response envelope",
+    "raw": "{\"code\": 1, \"data\": null, \"msg\": \"We are so sorry, but the prompt may violate our content policies. If you think we got it wrong, please retry or edit your prompt.\"}",
+    "code": "CONTENT_REJECTED"
+  },
+  {
+    "name": "content policy singular",
+    "raw": "Request rejected by content policy",
+    "code": "CONTENT_REJECTED"
+  },
+  {
+    "name": "content policy code",
+    "raw": "content_policy_violation",
+    "code": "CONTENT_REJECTED"
+  },
+  {
+    "name": "empty composition needs clips",
+    "raw": "合成时间线为空，请至少添加一个镜头后重试",
+    "code": "COMPOSITION_EMPTY"
+  },
+  {
+    "name": "too many clips retain limit error",
+    "raw": "合成镜头或音轨超过限制：最多 60 个镜头、12 条音轨",
+    "code": "COMPOSITION_LIMIT"
+  },
+  {
+    "name": "H3 duration retains actionable limit",
+    "raw": "H3 时长超出限制：第 2 段须为 0.2～12 秒（按当前清晰度限制）",
+    "code": "H3_DURATION_LIMIT"
+  }
+]

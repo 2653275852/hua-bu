@@ -1,0 +1,8 @@
+.env*
+!.env.example
+data/
+/director/
+*.log
+.DS_Store
+.idea
+data/whisperx-models/

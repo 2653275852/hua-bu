@@ -1,0 +1,334 @@
+{
+  "fallback": {
+    "code": "GENERATION_FAILED",
+    "message": "生成未完成，暂未识别到明确原因。请先检查生成模式、参数和参考素材后重试；若仍失败，请提供任务编号以便排查。"
+  },
+  "rules": [
+    {
+      "code": "H3_DURATION_LIMIT",
+      "message": "H3 时长超出限制：360P/416P/480P/540P/640P/720P 分别最长 15/14/13/12/11/10 秒，768P/832P/928P 分别最长 9.5/9/8.5 秒，1024P/1080P 最长 8 秒；分段工作流按每段限制。请调整部署版参数后重试。",
+      "patterns": [
+        "h3 时长超出限制"
+      ]
+    },
+    {
+      "code": "GPU_MEMORY",
+      "message": "显存不足，本次生成未完成。请降低分辨率、缩短时长或减少参考素材后重试。",
+      "patterns": [
+        "outofmemoryerror",
+        "out of memory",
+        "显存不足",
+        "显存超出"
+      ]
+    },
+    {
+      "code": "TASK_LIMIT",
+      "message": "当前用户提交任务已达上限",
+      "patterns": [
+        "当前用户提交任务已达上限",
+        "当前.*任务已达到并发上限",
+        "用户.*未完成任务.*上限"
+      ]
+    },
+    {
+      "code": "CREDITS",
+      "message": "算力点不足，请充值或联系管理员调整额度后重试。",
+      "patterns": [
+        "算力点不足",
+        "用户积分不足",
+        "用户余额不足"
+      ]
+    },
+    {
+      "code": "LOGIN_REQUIRED",
+      "message": "登录状态已失效，请重新登录后再试。",
+      "patterns": [
+        "请先登录",
+        "未登录",
+        "登录.*失效",
+        "请登录当前账号"
+      ]
+    },
+    {
+      "code": "PREPARE_SPEAKER",
+      "message": "提示词整理未通过说话人校验，请重新整理；若仍失败，请明确标注每句台词属于哪个角色。",
+      "patterns": [
+        "说话人编号",
+        "speaker.*(?:missing|required)"
+      ]
+    },
+    {
+      "code": "PREPARE_DIALOGUE",
+      "message": "提示词整理未能完整保留台词，请检查台词与说话人后重新整理。",
+      "patterns": [
+        "整理改动或遗漏了台词",
+        "整理增加了原文不存在的台词",
+        "台词字段",
+        "对白标记不完整"
+      ]
+    },
+    {
+      "code": "REFERENCE_BINDING",
+      "message": "参考素材绑定不完整或已变化，请重新选择对应的图片、视频或音频后重试。",
+      "patterns": [
+        "引用.*(?:断开|不一致|不在|未转换|不存在)",
+        "未解析的.*引用",
+        "引用编号",
+        "素材标签",
+        "主体未定义"
+      ]
+    },
+    {
+      "code": "PREPARE_FORMAT",
+      "message": "提示词整理结果未通过格式校验，请重新整理；若持续失败，请联系管理员检查整理模型。",
+      "patterns": [
+        "自动修正一次后",
+        "缺少、重复或顺序错误的 h3 字段",
+        "文本模型未返回有效",
+        "整理改变了分段",
+        "整理不能增加",
+        "单镜头工作流不能增加",
+        "提示词整理校验未通过"
+      ]
+    },
+    {
+      "code": "REFERENCE_AUDIO",
+      "message": "当前语音模式需要参考音频，请添加音色样本，或切换为支持声音描述的模型或模式。",
+      "patterns": [
+        "(?:参考音频|reference audio|reference_audio).*(?:必填|缺少|需要|required|missing)",
+        "(?:缺少|需要|required|missing).*参考音频"
+      ]
+    },
+    {
+      "code": "MEDIA_MODE_CONFLICT",
+      "message": "当前生成模式与所选素材不兼容。文生视频不要添加图片、视频或音频；图生/首尾帧模式只保留最多两张图片；需要使用参考视频或音频时，请切换到参考生视频模式。",
+      "patterns": [
+        "图生\\s*/\\s*首尾帧模式.*(?:视频|音频|参考生视频)",
+        "文生视频.*(?:不能|不支持|不要).*(?:图片|视频|音频|参考素材)",
+        "(?:生成模式|当前模式).*(?:素材|参考视频|参考音频).*(?:不兼容|不支持|冲突)",
+        "(?:参考视频|reference video|reference_video).*(?:当前模式|文生视频|图生视频).*(?:不支持|不可用|不接受)",
+        "(?:当前模式|文生视频|图生视频).*(?:不支持|不可用|不接受).*(?:参考视频|reference video|reference_video)"
+      ]
+    },
+    {
+      "code": "STORAGE",
+      "message": "生成结果保存失败，暂时无法交付。请联系管理员检查存储服务，并提供任务编号。",
+      "patterns": [
+        "(?:音频|视频|图片)已生成.*保存"
+      ]
+    },
+    {
+      "code": "REFERENCE_MEDIA",
+      "message": "参考素材无法读取，请检查素材是否完整，重新上传或重新选择后重试。",
+      "patterns": [
+        "参考素材.*(?:失败|失效|不存在|保存|不可|必须)",
+        "(?:download|下载).*(?:失败|failed)",
+        "无法读取素材",
+        "素材.*(?:失效|损坏|不存在)",
+        "invalid image",
+        "failed to load.*(?:image|audio|video)"
+      ]
+    },
+    {
+      "code": "STORAGE",
+      "message": "生成结果保存失败，暂时无法交付。请联系管理员检查存储服务，并提供任务编号。",
+      "patterns": [
+        "(?:对象存储|归档|上传|storage).*(?:失败|不可用|未配置|failed|error)",
+        "视频已生成，但保存",
+        "未启用.*存储"
+      ]
+    },
+    {
+      "code": "SUBTITLE",
+      "message": "字幕处理失败，请检查素材是否有清晰人声；若持续失败，请联系管理员检查字幕服务。",
+      "patterns": [
+        "whisperx",
+        "字幕.*(?:失败|不可用|无效)"
+      ]
+    },
+    {
+      "code": "TRIM_RANGE",
+      "message": "合成的裁剪时间或音轨位置无效，请检查起止时间与素材实际时长。",
+      "patterns": [
+        "裁剪.*(?:超出|早于|无效)",
+        "音轨.*起始位置超出",
+        "音轨参数无效",
+        "镜头参数无效"
+      ]
+    },
+    {
+      "code": "COMPOSITION_LIMIT",
+      "message": "合成素材或时长超过限制，请减少镜头、音轨或素材大小后重试。",
+      "patterns": [
+        "合成需要 1",
+        "合成素材总量超过",
+        "成片时长不能超过",
+        "成片超过 512",
+        "字幕原文不能超过"
+      ]
+    },
+    {
+      "code": "MEDIA_TRACK",
+      "message": "素材缺少所需的视频轨或音轨，请检查文件后重新选择。",
+      "patterns": [
+        "没有视频轨",
+        "没有音轨",
+        "no audio stream",
+        "no video stream"
+      ]
+    },
+    {
+      "code": "COMPOSITION_FAILED",
+      "message": "成片合成失败，请检查素材能否正常播放；若持续失败，请联系管理员并提供任务编号。",
+      "patterns": [
+        "ffmpeg",
+        "ffprobe",
+        "合成失败",
+        "合成任务异常"
+      ]
+    },
+    {
+      "code": "CONTENT_REJECTED",
+      "message": "本次请求未通过生成服务的内容审核，请检查并调整提示词或参考素材后重试。",
+      "patterns": [
+        "content[ _-]polic(?:y|ies)",
+        "safety.*(?:filter|block|check)",
+        "内容审核",
+        "敏感内容",
+        "违规内容"
+      ]
+    },
+    {
+      "code": "PROVIDER_AUTH",
+      "message": "模型服务认证或权限配置异常，请联系管理员检查接入配置。",
+      "patterns": [
+        "invalid_api_key",
+        "invalid api key",
+        "incorrect api key",
+        "unauthorized",
+        "forbidden",
+        "鉴权失败",
+        "认证失败",
+        "api key.*(?:invalid|missing)",
+        "http[^0-9]*(?:401|403)"
+      ]
+    },
+    {
+      "code": "PROVIDER_QUOTA",
+      "message": "模型服务额度不足或已用完，请联系管理员处理。",
+      "patterns": [
+        "insufficient_quota",
+        "quota exceeded",
+        "额度.*(?:不足|耗尽)",
+        "上游.*余额",
+        "余额不足",
+        "insufficient credits"
+      ]
+    },
+    {
+      "code": "PROVIDER_BUSY",
+      "message": "生成服务暂时繁忙或限流，请稍后重试，避免连续重复提交。",
+      "patterns": [
+        "too many requests",
+        "rate.?limit",
+        "限流",
+        "http[^0-9]*429",
+        "服务.*繁忙",
+        "concurrency limit",
+        "并发.*上限"
+      ]
+    },
+    {
+      "code": "TIMEOUT",
+      "message": "请求处理超时，请先查看任务状态，确认未继续运行后再重试。",
+      "patterns": [
+        "timeout",
+        "timed out",
+        "deadline exceeded",
+        "超时",
+        "超过 1 小时仍未完成"
+      ]
+    },
+    {
+      "code": "CANCELLED",
+      "message": "任务已停止或取消。需要继续时，请重新提交。",
+      "patterns": [
+        "context canceled",
+        "context cancelled",
+        "任务已停止",
+        "任务已取消",
+        "主动取消"
+      ]
+    },
+    {
+      "code": "SERVICE_UNAVAILABLE",
+      "message": "生成服务暂时无法连接，请稍后重试；若持续失败，请联系管理员检查服务。",
+      "patterns": [
+        "connection refused",
+        "connection reset",
+        "failed to fetch",
+        "network error",
+        "网络请求失败",
+        "不可达",
+        "服务.*不可用",
+        "http[^0-9]*50[234]",
+        "econnrefused",
+        "no such host",
+        "eai_again",
+        "tls handshake",
+        "网络异常"
+      ]
+    },
+    {
+      "code": "MODEL_CONFIGURATION",
+      "message": "当前模型或工作流配置不完整，请重新选择；若仍不可用，请联系管理员检查配置。",
+      "patterns": [
+        "未配置.*(?:模型|渠道|工作流)",
+        "模型.*未配置",
+        "缺少模型",
+        "缺少 h3 参数",
+        "workflow.*not found",
+        "工作流.*(?:不存在|不可用)",
+        "文本能力",
+        "model.*not found"
+      ]
+    },
+    {
+      "code": "PARAMETERS",
+      "message": "生成参数不完整或不受支持，请检查模型、提示词、时长、分辨率和参考素材。",
+      "patterns": [
+        "参数.*(?:无效|不支持|缺少|错误)",
+        "请求格式.*(?:无效|过大)",
+        "时长.*(?:不支持|范围|必须)",
+        "分辨率.*(?:不支持|无效)",
+        "required field",
+        "invalid parameter",
+        "validation error"
+      ]
+    },
+    {
+      "code": "NO_RESULT",
+      "message": "生成服务没有返回可用结果，请稍后重试；若持续失败，请联系管理员并提供任务编号。",
+      "patterns": [
+        "没有返回.*(?:产物|任务 id|视频|图片|音频)",
+        "未返回.*结果",
+        "empty result"
+      ]
+    },
+    {
+      "code": "NOT_FOUND",
+      "message": "任务不存在或当前账号无权访问，请确认账号和任务记录。",
+      "patterns": [
+        "任务不存在",
+        "无权访问"
+      ]
+    },
+    {
+      "code": "PREPARATION_FAILED",
+      "message": "提示词整理未完成，尚未提交视频任务。请重新整理；若持续失败，请联系管理员。",
+      "patterns": [
+        "提示词整理"
+      ]
+    }
+  ]
+}

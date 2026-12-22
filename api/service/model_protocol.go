@@ -1,0 +1,212 @@
+// 文件职责：注册模型服务商的 URL、鉴权、模型发现与配置测试适配，并按业务入口选择协议规则。
+
+package service
+
+import (
+	"net/http"
+	"sort"
+	"strings"
+
+	"github.com/tigerowo/infinite-canvas/model"
+)
+
+const (
+	ModelChannelProtocolOpenAI     = "openai"
+	ModelChannelProtocolGrsai      = "grsai"
+	ModelChannelProtocolGrok2API   = "grok2api"
+	ModelChannelProtocolAPIMart    = "apimart"
+	ModelChannelProtocolKIE        = "kie"
+	ModelChannelProtocolAutoDL     = "autodl"
+	ModelChannelProtocolArk        = "ark"
+	ModelChannelProtocolTokenDance = "tokendance"
+)
+
+type modelProtocolAdapter struct {
+	buildURL  func(model.ModelChannel, string) string
+	setAuth   func(*http.Request, model.ModelChannel)
+	models    func(model.ModelChannel) ([]string, error)
+	testModel func(model.ModelChannel, string) (string, error)
+}
+
+type modelProtocolRule struct {
+	id      string
+	matches func(model.ModelChannel, string) bool
+}
+
+var modelProtocolRegistry map[string]modelProtocolAdapter
+var modelProtocolIDs = []string{ModelChannelProtocolOpenAI, ModelChannelProtocolGrsai, ModelChannelProtocolGemini, ModelChannelProtocolGrok2API, ModelChannelProtocolMiniMax, ModelChannelProtocolAPIMart, ModelChannelProtocolKIE, ModelChannelProtocolMiMo, ModelChannelProtocolAutoDL, ModelChannelProtocolArk, ModelChannelProtocolTokenDance, ModelChannelProtocolIndexTTS2}
+
+func init() {
+	compatible := modelProtocolAdapter{
+		buildURL: buildOpenAIModelChannelURL,
+		setAuth: func(request *http.Request, channel model.ModelChannel) {
+			request.Header.Set("Authorization", "Bearer "+channel.APIKey)
+		},
+		models:    fetchOpenAIAdminChannelModels,
+		testModel: testOpenAIChannelModel,
+	}
+	modelProtocolRegistry = make(map[string]modelProtocolAdapter, 12)
+	for _, id := range modelProtocolIDs {
+		modelProtocolRegistry[id] = compatible
+	}
+	grsai := compatible
+	grsai.buildURL = func(channel model.ModelChannel, path string) string {
+		baseURL := strings.TrimRight(strings.TrimSpace(channel.BaseURL), "/")
+		for _, suffix := range []string{"/v1/api/generate", "/v1"} {
+			if len(baseURL) >= len(suffix) && strings.EqualFold(baseURL[len(baseURL)-len(suffix):], suffix) {
+				baseURL = strings.TrimRight(baseURL[:len(baseURL)-len(suffix)], "/")
+				break
+			}
+		}
+		if path != "/v1/api/generate" && !strings.HasPrefix(path, "/v1/") {
+			path = "/v1" + path
+		}
+		return baseURL + path
+	}
+	grsai.models = func(model.ModelChannel) ([]string, error) { return GrsaiModels(), nil }
+	grsai.testModel = func(model.ModelChannel, string) (string, error) {
+		return "Grsai 图片渠道已配置；后台不执行付费生图，请在图片创作台验证 API Key、额度和模型权限。", nil
+	}
+	modelProtocolRegistry[ModelChannelProtocolGrsai] = grsai
+
+	gemini := compatible
+	gemini.buildURL = BuildGeminiChannelURL
+	gemini.setAuth = func(request *http.Request, channel model.ModelChannel) {
+		request.Header.Set("x-goog-api-key", channel.APIKey)
+	}
+	gemini.models = fetchGeminiAdminChannelModels
+	gemini.testModel = testGeminiChannelModel
+	modelProtocolRegistry[ModelChannelProtocolGemini] = gemini
+
+	minimax := compatible
+	minimax.buildURL = func(channel model.ModelChannel, path string) string {
+		return normalizeModelChannelBaseURL(channel.BaseURL) + path
+	}
+	minimax.models = func(model.ModelChannel) ([]string, error) { return MiniMaxModels(), nil }
+	minimax.testModel = func(model.ModelChannel, string) (string, error) {
+		return "MiniMax-H3 是异步视频模型，请在视频创作台测试生成。", nil
+	}
+	modelProtocolRegistry[ModelChannelProtocolMiniMax] = minimax
+
+	mimo := compatible
+	mimo.models = func(model.ModelChannel) ([]string, error) {
+		result := MiMoModels()
+		sort.Strings(result)
+		return result, nil
+	}
+	mimo.testModel = testMiMoTTSChannelModel
+	modelProtocolRegistry[ModelChannelProtocolMiMo] = mimo
+
+	indextts2 := compatible
+	indextts2.buildURL = func(channel model.ModelChannel, path string) string {
+		return BuildIndexTTS2URL(channel.BaseURL, path)
+	}
+	indextts2.setAuth = func(*http.Request, model.ModelChannel) {}
+	indextts2.models = func(model.ModelChannel) ([]string, error) { return IndexTTS2Models(), nil }
+	indextts2.testModel = func(model.ModelChannel, string) (string, error) {
+		return "IndexTTS2 是音色克隆模型，需要上传参考音频，请在音频创作台连接音色节点后测试。", nil
+	}
+	modelProtocolRegistry[ModelChannelProtocolIndexTTS2] = indextts2
+
+	kie := compatible
+	kie.models = func(model.ModelChannel) ([]string, error) {
+		result := kieMarketModels()
+		sort.Strings(result)
+		return result, nil
+	}
+	modelProtocolRegistry[ModelChannelProtocolKIE] = kie
+	autodl := compatible
+	autodl.buildURL = func(channel model.ModelChannel, path string) string {
+		return BuildAutoDLURL(channel.BaseURL, path)
+	}
+	autodl.setAuth = func(request *http.Request, channel model.ModelChannel) {
+		request.Header.Set("Authorization", channel.APIKey)
+	}
+	autodl.models = func(channel model.ModelChannel) ([]string, error) {
+		workflows, err := AutoDLWorkflows(channel.BaseURL)
+		ids := make([]string, 0, len(workflows))
+		for _, workflow := range workflows {
+			ids = append(ids, workflow.UUID)
+		}
+		return ids, err
+	}
+	autodl.testModel = func(channel model.ModelChannel, modelName string) (string, error) {
+		if _, err := AutoDLWorkflowDetail(channel.BaseURL, modelName); err != nil {
+			return "", err
+		}
+		return "AutoDL 工作流目录可读取；Token 和真实生成请在对应创作入口测试。", nil
+	}
+	modelProtocolRegistry[ModelChannelProtocolAutoDL] = autodl
+
+	ark := compatible
+	ark.testModel = testArkSeedanceChannelModel
+	modelProtocolRegistry[ModelChannelProtocolArk] = ark
+	tokenDance := compatible
+	tokenDance.buildURL = BuildTokenDanceChannelURL
+	modelProtocolRegistry[ModelChannelProtocolTokenDance] = tokenDance
+	glm := compatible
+	glm.testModel = testGLMTTSChannelModel
+	modelProtocolRegistry["model:glm-tts"] = glm
+}
+
+// 发现模型、配置测试与生成的命中规则不同，分别保留原有优先级。
+var modelDiscoveryRules = []modelProtocolRule{
+	{ModelChannelProtocolGrsai, func(channel model.ModelChannel, _ string) bool { return strings.EqualFold(strings.TrimSpace(channel.Protocol), ModelChannelProtocolGrsai) }},
+	{ModelChannelProtocolAutoDL, func(channel model.ModelChannel, _ string) bool { return IsAutoDLChannel(channel) }},
+	{ModelChannelProtocolGemini, func(channel model.ModelChannel, _ string) bool { return IsGeminiChannel(channel) }},
+	{ModelChannelProtocolMiniMax, func(channel model.ModelChannel, _ string) bool { return IsMiniMaxChannel(channel) }},
+	{ModelChannelProtocolMiMo, func(channel model.ModelChannel, _ string) bool { return IsMiMoChannel(channel) }},
+	{ModelChannelProtocolArk, func(channel model.ModelChannel, _ string) bool { return IsArkChannel(channel) }},
+	{ModelChannelProtocolKIE, func(channel model.ModelChannel, _ string) bool { return isKIEAdminChannel(channel) }},
+}
+
+var modelConfigTestRules = []modelProtocolRule{
+	{ModelChannelProtocolGrsai, func(channel model.ModelChannel, _ string) bool { return strings.EqualFold(strings.TrimSpace(channel.Protocol), ModelChannelProtocolGrsai) }},
+	{ModelChannelProtocolAutoDL, func(channel model.ModelChannel, _ string) bool { return IsAutoDLChannel(channel) }},
+	{ModelChannelProtocolMiniMax, func(channel model.ModelChannel, _ string) bool { return IsMiniMaxChannel(channel) }},
+	{ModelChannelProtocolArk, func(channel model.ModelChannel, _ string) bool { return IsArkChannel(channel) }},
+}
+
+var modelGenerationTestRules = []modelProtocolRule{
+	{ModelChannelProtocolAutoDL, func(channel model.ModelChannel, _ string) bool { return IsAutoDLChannel(channel) }},
+	{"model:glm-tts", func(_ model.ModelChannel, modelName string) bool {
+		return strings.EqualFold(strings.TrimSpace(modelName), "glm-tts")
+	}},
+	{ModelChannelProtocolMiMo, func(_ model.ModelChannel, modelName string) bool { return IsMiMoTTSModelName(modelName) }},
+	{ModelChannelProtocolGemini, func(channel model.ModelChannel, _ string) bool { return IsGeminiChannel(channel) }},
+}
+
+func modelProtocolForChannel(channel model.ModelChannel) modelProtocolAdapter {
+	protocol := strings.TrimSpace(channel.Protocol)
+	if adapter, ok := modelProtocolRegistry[protocol]; ok {
+		return adapter
+	}
+	for _, id := range modelProtocolIDs {
+		if strings.EqualFold(protocol, id) {
+			return modelProtocolRegistry[id]
+		}
+	}
+	// 未登记的协议继续走 OpenAI 兼容格式，保留历史自定义渠道的默认行为。
+	return modelProtocolRegistry[ModelChannelProtocolOpenAI]
+}
+
+func IsArkChannel(channel model.ModelChannel) bool {
+	return strings.EqualFold(strings.TrimSpace(channel.Protocol), ModelChannelProtocolArk)
+}
+
+func IsGrsaiChannel(channel model.ModelChannel) bool {
+	return strings.EqualFold(strings.TrimSpace(channel.Protocol), ModelChannelProtocolGrsai)
+}
+
+func IsTokenDanceChannel(channel model.ModelChannel) bool {
+	return strings.EqualFold(strings.TrimSpace(channel.Protocol), ModelChannelProtocolTokenDance)
+}
+
+func matchModelProtocol(rules []modelProtocolRule, channel model.ModelChannel, modelName string) (modelProtocolAdapter, bool) {
+	for _, rule := range rules {
+		if rule.matches(channel, modelName) {
+			return modelProtocolRegistry[rule.id], true
+		}
+	}
+	return modelProtocolRegistry[ModelChannelProtocolOpenAI], false
+}

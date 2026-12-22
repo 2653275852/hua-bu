@@ -1,0 +1,638 @@
+// 文件职责：转发图片、文本、音频和视频请求，并处理模型渠道、额度、协议适配与调用日志。
+package handler
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/tigerowo/infinite-canvas/model"
+	"github.com/tigerowo/infinite-canvas/service"
+)
+
+const userModelChannelHeader = "X-User-Model-Channel-ID"
+
+// 显式指定个人渠道时只查当前用户配置；未指定时才检查云端权限并选择共享渠道。
+func selectAIRequestChannel(user model.AuthUser, modelName string, channelID string, userChannelID string, publicOnly bool) (model.ModelChannel, string, error) {
+	userChannelID = strings.TrimSpace(userChannelID)
+	if userChannelID != "" {
+		channel, err := service.SelectUserLocalModelChannelForModel(user.ID, modelName, userChannelID)
+		return channel, userChannelID, err
+	}
+	if !service.UserCanUseRemoteModelChannel(user) {
+		return model.ModelChannel{}, "", fmt.Errorf("当前账号未开放云端渠道")
+	}
+	channel, err := service.SelectModelChannelForModel(modelName, channelID, publicOnly)
+	return channel, "", err
+}
+
+func failAIChannelSelect(w http.ResponseWriter, err error, fallback string) {
+	message := strings.TrimSpace(err.Error())
+	switch message {
+	case "管理员已关闭个人模型渠道", "当前账号未开放云端渠道", "请先登录", "缺少模型名称", "缺少模型渠道", "本地渠道不存在", "本地渠道配置不完整", "本地渠道不支持该模型", "指定模型渠道不可用", "模型未开放":
+		Fail(w, message)
+	default:
+		Fail(w, fallback)
+	}
+}
+
+func AIImagesGenerations(w http.ResponseWriter, r *http.Request) {
+	proxyAIRequest(w, r, "/images/generations")
+}
+
+func AIImagesEdits(w http.ResponseWriter, r *http.Request) {
+	proxyAIRequest(w, r, "/images/edits")
+}
+
+func AIChatCompletions(w http.ResponseWriter, r *http.Request) {
+	proxyAIRequest(w, r, "/chat/completions")
+}
+
+func AIResponses(w http.ResponseWriter, r *http.Request) {
+	proxyAIRequest(w, r, "/responses")
+}
+
+func AIVideos(w http.ResponseWriter, r *http.Request) {
+	proxyAIVideoTaskRequest(w, r)
+}
+
+func AIVideo(w http.ResponseWriter, r *http.Request, id string) {
+	// 优先返回本地队列任务状态；新建任务尚未落库时返回 queued 占位，其余 ID 才查询上游。
+	if serveAIVideoTask(w, r, id) {
+		return
+	}
+	if isClientVideoTaskID(id) {
+		OK(w, map[string]any{"id": id, "task_id": id, "object": "video", "status": "queued", "progress": 0})
+		return
+	}
+	proxyAIGetRequest(w, r, "/videos/"+id)
+}
+
+func AIVideoContent(w http.ResponseWriter, r *http.Request, id string) {
+	// 部分供应商需要专用的视频下载逻辑；适配器未接管时再使用兼容接口路径。
+	for _, adapter := range builtinAIProtocols {
+		if adapter.videoContent != nil && adapter.videoContent(w, r, id) {
+			return
+		}
+	}
+	proxyAIGetRequest(w, r, "/videos/"+id+"/content")
+}
+
+func AIAudioSpeech(w http.ResponseWriter, r *http.Request) {
+	proxyAIRequest(w, r, "/audio/speech")
+}
+
+func AITTSVoices(w http.ResponseWriter, r *http.Request) {
+	modelName := strings.TrimSpace(r.URL.Query().Get("model"))
+	if modelName == "" {
+		Fail(w, "缺少模型名称")
+		return
+	}
+	proxyAIGetRequest(w, r, "/tts/voices?model="+url.QueryEscape(modelName))
+}
+
+func proxyAIGetRequest(w http.ResponseWriter, r *http.Request, path string) {
+	startedAt := time.Now()
+	user, ok := service.UserFromContext(r.Context())
+	if !ok {
+		Fail(w, "未登录或权限不足")
+		return
+	}
+	modelName := r.URL.Query().Get("model")
+	if strings.TrimSpace(modelName) == "" {
+		modelName = "Agnes-Video-V2.0"
+	}
+	channel, _, err := selectAIRequestChannel(user, modelName, r.Header.Get("X-Model-Channel-ID"), r.Header.Get(userModelChannelHeader), false)
+	if err != nil {
+		log.Printf("AI proxy select channel failed: model=%s err=%v", modelName, err)
+		failAIChannelSelect(w, err, "AI 接口请求失败")
+		return
+	}
+	upstreamPath := resolveAIProxyPath(channel, modelName, path)
+	request, err := http.NewRequest(http.MethodGet, resolveAIProxyURL(channel, modelName, upstreamPath), nil)
+	if err != nil {
+		Fail(w, "AI 接口请求失败")
+		return
+	}
+	service.SetModelChannelAuthHeader(request, channel)
+	copyAIResponse(w, request, channel, aiLogContext{StartedAt: startedAt, Endpoint: path, Method: http.MethodGet, Model: modelName, Channel: channel, UserID: user.ID, UserDisplayName: firstNonEmpty(user.DisplayName, user.Username), RequestBody: summarizeQueryParams(r.URL.Query())}, nil)
+}
+
+func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
+	startedAt := time.Now()
+	body, contentType, modelName, err := readAIRequest(r)
+	if err != nil {
+		log.Printf("AI proxy request read failed: %v", err)
+		Fail(w, "AI 接口请求失败")
+		return
+	}
+	user, ok := service.UserFromContext(r.Context())
+	if !ok {
+		Fail(w, "未登录或权限不足")
+		return
+	}
+	channel, userChannelID, err := selectAIRequestChannel(user, modelName, r.Header.Get("X-Model-Channel-ID"), r.Header.Get(userModelChannelHeader), true)
+	if err != nil {
+		log.Printf("AI proxy select channel failed: model=%s err=%v", modelName, err)
+		failAIChannelSelect(w, err, "AI 接口请求失败")
+		return
+	}
+	if path == "/audio/speech" && strings.HasPrefix(contentType, "application/json") {
+		body, err = service.PrepareSpeechRequest(channel, modelName, body)
+		if err != nil {
+			Fail(w, err.Error())
+			return
+		}
+	}
+	// 用户自配渠道由用户在渠道侧结算；平台共享渠道才按模型价格和请求工作量扣额度。
+	credits := 0.0
+	if userChannelID == "" {
+		credits, err = service.ModelCost(modelName)
+		if err != nil {
+			log.Printf("AI proxy read model cost failed: model=%s err=%v", modelName, err)
+			Fail(w, "AI 接口请求失败")
+			return
+		}
+		credits *= readAIRequestUnits(body, contentType, false)
+	}
+	if strings.HasPrefix(contentType, "application/json") && (strings.HasPrefix(path, "/images/") || strings.HasPrefix(path, "/audio/")) {
+		// 将请求中标识为图片或音频的 URL/data URL 归档到对象存储，避免模型依赖临时引用。
+		body, err = service.ArchiveAIReferenceJSON(service.WithUser(r.Context(), user), body)
+		if err != nil {
+			Fail(w, "参考素材必须先保存对象存储："+err.Error())
+			return
+		}
+	}
+	if serveParameterTranslation(w, r, body, path, channel, user, credits, startedAt) {
+		return
+	}
+	upstreamPath := resolveAIProxyPath(channel, modelName, path)
+	prepared, _, err := prepareAIProtocolRequest(aiProtocolRequest{
+		mode: aiProtocolProxyRequest, body: body, contentType: contentType, modelName: modelName,
+		channel: channel, endpoint: path, path: upstreamPath,
+	})
+	if err != nil {
+		log.Printf("AI proxy normalize %s request failed: model=%s err=%v", prepared.failureLabel, modelName, err)
+		message := "AI 接口请求失败"
+		if prepared.failureLabel == "MiMo TTS" || prepared.failureLabel == "AutoDL" || prepared.failureLabel == "Grsai image" || prepared.failureLabel == "IndexTTS2" {
+			message = err.Error()
+		}
+		Fail(w, message)
+		return
+	}
+	ctx := context.Background()
+	if r.Header.Get("X-Canvas-Node-Request") == "true" {
+		// 画布节点任务跟随请求上下文，以便停止节点时取消上游调用；其他调用与浏览器断连解耦。
+		ctx = r.Context()
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	body, contentType, upstreamPath = prepared.body, prepared.contentType, prepared.path
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, service.BuildModelChannelURL(channel, upstreamPath), bytes.NewReader(body))
+	if err != nil {
+		log.Printf("AI proxy build request failed: url=%s err=%v", service.BuildModelChannelURL(channel, upstreamPath), err)
+		Fail(w, "AI 接口请求失败")
+		return
+	}
+	service.SetModelChannelAuthHeader(request, channel)
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
+	}
+	if credits > 0 {
+		// 额度在调用上游前扣除；下方失败回调会按请求状态执行退款。
+		if err := service.ConsumeUserCredits(user.ID, modelName, credits, upstreamPath); err != nil {
+			FailError(w, err)
+			return
+		}
+	}
+	copyAIResponse(w, request, channel, aiLogContext{
+		StartedAt:       startedAt,
+		Endpoint:        path,
+		Method:          http.MethodPost,
+		Model:           modelName,
+		Channel:         channel,
+		UserID:          user.ID,
+		UserDisplayName: firstNonEmpty(user.DisplayName, user.Username),
+		Credits:         credits,
+		RequestBody:     summarizeAIRequest(body, contentType),
+	}, func() {
+		if credits > 0 && ctx.Err() == nil {
+			if err := service.RefundUserCredits(user.ID, modelName, credits, upstreamPath); err != nil {
+				log.Printf("AI proxy refund credits failed: user=%s model=%s credits=%g err=%v", user.ID, modelName, credits, err)
+			}
+		}
+	})
+}
+
+func geminiStreamRequested(body []byte) bool {
+	var payload struct {
+		Stream *bool `json:"stream"`
+	}
+	return json.Unmarshal(body, &payload) == nil && payload.Stream != nil && *payload.Stream
+}
+
+type aiLogContext struct {
+	StartedAt       time.Time
+	Endpoint        string
+	Method          string
+	Model           string
+	Channel         model.ModelChannel
+	UserID          string
+	UserDisplayName string
+	Credits         float64
+	RequestBody     string
+	OutcomeKnown    bool
+}
+
+func copyAIResponse(w http.ResponseWriter, request *http.Request, channel model.ModelChannel, logContext aiLogContext, onFailure func()) {
+	response, err := service.HTTPClientForChannel(channel).Do(request)
+	if err != nil {
+		log.Printf("AI proxy request failed: url=%s err=%v", request.URL.String(), err)
+		if onFailure != nil {
+			onFailure()
+		}
+		saveAIProxyLog(logContext, 0, "", err.Error())
+		Fail(w, "AI 接口请求失败")
+		return
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode >= http.StatusBadRequest {
+		payload, _ := io.ReadAll(io.LimitReader(response.Body, 256*1024))
+		log.Printf("AI upstream error: url=%s status=%d body=%s", request.URL.String(), response.StatusCode, strings.TrimSpace(string(payload)))
+		if onFailure != nil {
+			onFailure()
+		}
+		saveAIProxyLog(logContext, response.StatusCode, string(payload), strings.TrimSpace(string(payload)))
+		message := readUpstreamAIErrorMessage(payload, response.StatusCode)
+		if service.IsTokenDanceChannel(channel) {
+			message = firstNonEmpty(service.TokenDanceRecoveryMessage(response.Header.Get("TokenDance-Recovery-Action")), message)
+		}
+		if logContext.Endpoint == "/audio/speech" {
+			FailWithStatus(w, response.StatusCode, message)
+			return
+		}
+		Fail(w, message)
+		return
+	}
+
+	// 供应商适配器优先处理特殊响应格式；未接管时走通用响应转发。
+	if copyAIProtocolResponse(w, response, request, channel, logContext, onFailure) {
+		return
+	}
+
+	for key, values := range response.Header {
+		if strings.EqualFold(key, "Content-Length") {
+			continue
+		}
+		for _, value := range values {
+			w.Header().Add(key, value)
+		}
+	}
+	w.WriteHeader(response.StatusCode)
+	responseBody := copyAIResponseBody(w, response.Body, !strings.HasPrefix(strings.ToLower(response.Header.Get("Content-Type")), "video/"))
+	saveAIProxyLog(logContext, response.StatusCode, responseBody, "")
+}
+
+func copyAIResponseBody(w http.ResponseWriter, body io.Reader, capture bool) string {
+	flusher, canFlush := w.(http.Flusher)
+	buffer := make([]byte, 32*1024)
+	var logBuffer strings.Builder
+	for {
+		n, err := body.Read(buffer)
+		if n > 0 {
+			if _, writeErr := w.Write(buffer[:n]); writeErr != nil {
+				return logBuffer.String()
+			}
+			if capture && logBuffer.Len() < 64*1024 {
+				// 日志只留有限长度的响应片段，避免将长文本或媒体流完整写入日志。
+				_, _ = logBuffer.Write(buffer[:min(n, 64*1024-logBuffer.Len())])
+			}
+			if canFlush {
+				flusher.Flush()
+			}
+		}
+		if err != nil {
+			return logBuffer.String()
+		}
+	}
+}
+
+func saveAIProxyLog(context aiLogContext, status int, responseBody string, errorMessage string) {
+	if context.StartedAt.IsZero() {
+		context.StartedAt = time.Now()
+	}
+	if service.IsGeminiChannel(context.Channel) {
+		if context.Endpoint == "/images/generations" || context.Endpoint == "/images/edits" || context.Endpoint == "/audio/speech" {
+			// Gemini 媒体响应可能包含大段编码内容，日志只保留脱敏标记。
+			responseBody = "[redacted Gemini media response]"
+		} else if strings.TrimSpace(responseBody) != "" {
+			responseBody = summarizeAIRequest([]byte(responseBody), "application/json")
+		}
+	}
+	service.SaveAICallLog(service.AICallLogInput{
+		UserID:          context.UserID,
+		UserDisplayName: context.UserDisplayName,
+		Endpoint:        context.Endpoint,
+		Method:          context.Method,
+		Model:           context.Model,
+		ChannelID:       context.Channel.ID,
+		ChannelName:     context.Channel.Name,
+		Status:          status,
+		DurationMs:      time.Since(context.StartedAt).Milliseconds(),
+		Credits:         context.Credits,
+		RequestBody:     context.RequestBody,
+		ResponseBody:    responseBody,
+		Error:           errorMessage,
+		OutcomeKnown:    context.OutcomeKnown,
+	})
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func summarizeAIRequest(body []byte, contentType string) string {
+	if strings.HasPrefix(contentType, "multipart/form-data") {
+		return summarizeMultipartAIRequest(body, contentType)
+	}
+	var payload any
+	if err := json.Unmarshal(body, &payload); err == nil {
+		redactLargeImages(&payload)
+		if encoded, err := json.MarshalIndent(payload, "", "  "); err == nil {
+			return string(encoded)
+		}
+	}
+	return string(body)
+}
+
+func summarizeQueryParams(values map[string][]string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	encoded, _ := json.MarshalIndent(values, "", "  ")
+	return string(encoded)
+}
+
+func summarizeMultipartAIRequest(body []byte, contentType string) string {
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return "multipart/form-data"
+	}
+	form, err := multipart.NewReader(bytes.NewReader(body), params["boundary"]).ReadForm(32 << 20)
+	if err != nil {
+		return "multipart/form-data"
+	}
+	defer form.RemoveAll()
+	// multipart 日志仅记录表单字段和文件元数据，不复制上传文件正文。
+	summary := map[string]any{"fields": form.Value}
+	files := []map[string]any{}
+	for field, headers := range form.File {
+		for _, header := range headers {
+			files = append(files, map[string]any{"field": field, "filename": header.Filename, "size": header.Size, "contentType": header.Header.Get("Content-Type")})
+		}
+	}
+	summary["files"] = files
+	encoded, _ := json.MarshalIndent(summary, "", "  ")
+	return string(encoded)
+}
+
+func readUpstreamAIErrorMessage(body []byte, statusCode int) string {
+	var payload struct {
+		Error   any    `json:"error"`
+		Detail  any    `json:"detail"`
+		Msg     string `json:"msg"`
+		Message string `json:"message"`
+	}
+	// 上游错误格式不统一，依次提取常见 message 字段，再根据 HTTP 状态生成可读回退信息。
+	if len(body) > 0 && json.Unmarshal(body, &payload) == nil {
+		switch detail := payload.Detail.(type) {
+		case string:
+			if strings.TrimSpace(detail) != "" {
+				return detail
+			}
+		case map[string]any:
+			if message, ok := detail["message"].(string); ok && strings.TrimSpace(message) != "" {
+				return message
+			}
+		}
+		switch value := payload.Error.(type) {
+		case string:
+			if message := strings.TrimSpace(value); message != "" {
+				return message
+			}
+		case map[string]any:
+			if message, ok := value["message"].(string); ok && strings.TrimSpace(message) != "" {
+				return strings.TrimSpace(message)
+			}
+		}
+		if strings.TrimSpace(payload.Msg) != "" {
+			return payload.Msg
+		}
+		if strings.TrimSpace(payload.Message) != "" {
+			return payload.Message
+		}
+	}
+	if statusCode > 0 {
+		if statusCode >= 400 && statusCode < 500 && statusCode != 408 && statusCode != 429 {
+			return fmt.Sprintf("上游接口拒绝请求（HTTP %d），请检查模型、音色和参数", statusCode)
+		}
+		return fmt.Sprintf("AI 接口请求失败：%d", statusCode)
+	}
+	return "AI 接口请求失败"
+}
+
+func redactLargeImages(value *any) {
+	// 递归脱敏 JSON 中的媒体 data URL 和长 Base64，避免日志膨胀并保存原始素材内容。
+	switch typed := (*value).(type) {
+	case string:
+		if strings.HasPrefix(typed, "data:image/") || strings.HasPrefix(typed, "data:video/") || strings.HasPrefix(typed, "data:audio/") || len(typed) > 2048 && looksLikeBase64(typed) {
+			*value = fmt.Sprintf("[redacted media/string len=%d]", len(typed))
+		}
+	case map[string]any:
+		for key, item := range typed {
+			redactLargeImages(&item)
+			typed[key] = item
+		}
+	case []any:
+		for index, item := range typed {
+			redactLargeImages(&item)
+			typed[index] = item
+		}
+	}
+}
+
+func looksLikeBase64(value string) bool {
+	for _, char := range value[:min(len(value), 200)] {
+		if !(char >= 'A' && char <= 'Z' || char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || char == '+' || char == '/' || char == '=') {
+			return false
+		}
+	}
+	return true
+}
+
+func readAIRequest(r *http.Request) ([]byte, string, string, error) {
+	contentType := r.Header.Get("Content-Type")
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, "", "", err
+	}
+	modelName := ""
+	if strings.HasPrefix(contentType, "multipart/form-data") {
+		modelName = readMultipartModel(body, contentType)
+	} else {
+		var payload struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(body, &payload)
+		modelName = payload.Model
+	}
+	if strings.TrimSpace(modelName) == "" {
+		return nil, "", "", errMissingModel
+	}
+	return body, contentType, modelName, nil
+}
+
+func readMultipartModel(body []byte, contentType string) string {
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return ""
+	}
+	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	form, err := reader.ReadForm(32 << 20)
+	if err != nil {
+		return ""
+	}
+	defer form.RemoveAll()
+	if values := form.Value["model"]; len(values) > 0 {
+		return values[0]
+	}
+	return ""
+}
+
+func readAIRequestUnits(body []byte, contentType string, video bool) float64 {
+	count := 1.0
+	var videoPayload map[string]any
+	if strings.HasPrefix(contentType, "multipart/form-data") {
+		_, params, err := mime.ParseMediaType(contentType)
+		if err != nil {
+			return count
+		}
+		form, err := multipart.NewReader(bytes.NewReader(body), params["boundary"]).ReadForm(32 << 20)
+		if err != nil {
+			return count
+		}
+		defer form.RemoveAll()
+		if video {
+			count = 0
+			for _, field := range []string{"seconds", "duration"} {
+				if values := form.Value[field]; len(values) > 0 {
+					if _, err := fmt.Sscan(values[0], &count); err == nil && count != 0 {
+						break
+					}
+				}
+			}
+		} else if values := form.Value["n"]; len(values) > 0 {
+			_, _ = fmt.Sscan(values[0], &count)
+		}
+	} else if video {
+		count = 0
+		if json.Unmarshal(body, &videoPayload) == nil {
+			for _, field := range []string{"seconds", "duration", "parameters.durationSeconds"} {
+				if _, err := fmt.Sscan(readStringPath(videoPayload, field), &count); err == nil && count != 0 {
+					break
+				}
+			}
+		}
+	} else {
+		var payload struct {
+			N float64 `json:"n"`
+		}
+		_ = json.Unmarshal(body, &payload)
+		count = payload.N
+	}
+	if video && count == -1 {
+		// 自动时长视频无法从请求预知实际时长，平台计费按 15 秒估算。
+		return 15
+	}
+	if video && count < 1 {
+		frames := readIntPath(videoPayload, "num_frames")
+		frameRate := readIntPath(videoPayload, "frame_rate")
+		if frames > 1 && frameRate > 0 {
+			count = float64(frames-1) / float64(frameRate)
+		}
+	}
+	if count < 1 {
+		if video && count > 0 {
+			return count
+		}
+		return 1
+	}
+	return count
+}
+
+func resolveAIProxyURL(channel model.ModelChannel, modelName string, path string) string {
+	for _, adapter := range builtinAIProtocols {
+		if adapter.url != nil {
+			if resolved, ok := adapter.url(channel, modelName, path); ok {
+				return resolved
+			}
+		}
+	}
+	return service.BuildModelChannelURL(channel, path)
+}
+
+func agnesVideoQueryID(modelName string, path string) (string, bool) {
+	if !isAgnesVideoModel(modelName) || !strings.HasPrefix(path, "/videos/") || strings.HasSuffix(path, "/content") {
+		return "", false
+	}
+	id := strings.TrimPrefix(path, "/videos/")
+	if strings.HasPrefix(id, "video_") {
+		return id, true
+	}
+	return "", false
+}
+
+func resolveAIProxyPath(channel model.ModelChannel, modelName string, path string) string {
+	for _, adapter := range builtinAIProtocols {
+		if adapter.path != nil {
+			if resolved, ok := adapter.path(channel, modelName, path); ok {
+				return resolved
+			}
+		}
+	}
+	return path
+}
+
+func isCogVideoX3Model(modelName string) bool {
+	return strings.EqualFold(strings.TrimSpace(modelName), "cogvideox-3")
+}
+
+func isAgnesVideoModel(modelName string) bool {
+	return strings.Contains(strings.ToLower(strings.TrimSpace(modelName)), "agnes-video")
+}
+
+var errMissingModel = &aiError{"缺少模型名称"}
+
+type aiError struct {
+	message string
+}
+
+func (err *aiError) Error() string {
+	return err.message
+}

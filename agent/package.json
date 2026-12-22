@@ -1,0 +1,32 @@
+{
+  "name": "@tigerowo/canvas-agent",
+  "version": "0.1.14",
+  "type": "module",
+  "bin": {
+    "canvas-agent": "index.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "src",
+    "skills"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "start": "node index.mjs",
+    "build:windows": "node scripts/build-windows.mjs --package",
+    "codex": "codex"
+  },
+  "engines": {
+    "node": ">=24.9"
+  },
+  "dependencies": {
+    "@mixmark-io/domino": "^2.2.0",
+    "@deepseek-ai/dsh-sdk-client": "0.2.2-rc.1",
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "@openai/codex": "0.159.2",
+    "express": "^5.1.0",
+    "open": "^11.0.1"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "canvas-agent",
+  "version": "0.1.5",
+  "description": "Connect Codex to a locally running Infinite Canvas session.",
+  "author": {
+    "name": "Tigerowo"
+  },
+  "license": "AGPL-3.0",
+  "keywords": ["canvas", "agent", "mcp", "codex"],
+  "mcpServers": "./.mcp.json",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Infinite Canvas",
+    "shortDescription": "Connect Codex to your local canvas",
+    "longDescription": "Starts or connects to the local Canvas Agent and exposes the active Infinite Canvas tools through MCP.",
+    "developerName": "Tigerowo",
+    "category": "Productivity",
+    "capabilities": ["MCP", "Canvas"],
+    "defaultPrompt": [
+      "Open and connect to my Infinite Canvas.",
+      "Read the active canvas and summarize its nodes."
+    ]
+  }
+}

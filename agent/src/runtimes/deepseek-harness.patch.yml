@@ -1,0 +1,65 @@
+- id: sdk-jsonrpc-server
+  disabled: true
+
+- insert:
+    - id: canvas-sdk-steering
+      name: './deepseek-steering-plugin.mjs'
+      inject: [sdkAppStartup, loader]
+      config:
+        maxTokensAsSuccess: !!js "process.env.DSH_MAX_TOKENS_AS_SUCCESS === undefined ? false : JSON.parse(process.env.DSH_MAX_TOKENS_AS_SUCCESS)"
+
+    - id: mcp-infinite-canvas
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: infinite-canvas
+        transport: stdio
+        command: !!js process.env.CANVAS_AGENT_NODE
+        args: !!js JSON.parse(process.env.CANVAS_AGENT_MCP_ARGS)
+        env:
+          CANVAS_AGENT_TOKEN: !!js process.env.CANVAS_AGENT_TOKEN
+          CANVAS_AGENT_PORT: !!js process.env.CANVAS_AGENT_PORT
+          CANVAS_AGENT_CLIENT_ID: !!js process.env.CANVAS_AGENT_CLIENT_ID
+          CANVAS_AGENT_SOURCE: dsh
+          CANVAS_AGENT_GENERATION: !!js process.env.CANVAS_AGENT_GENERATION
+        failOnStartupError: true
+        toolCallTimeoutMs: 90000
+
+- id: tool-plugin-manager
+  disabled: true
+
+# Custom chat credentials belong to that gateway, never to DeepSeek's search API.
+# Public search sends only the query; page reads retain the upstream safe fetcher.
+- id: web
+  config:
+    searchProvider: !!js "process.env.CANVAS_WEB_SEARCH_PROVIDER || (process.env.CANVAS_CUSTOM_PROVIDER === '1' ? 'canvas-public-bing' : 'deepseek-official')"
+    fetchProvider: http
+
+- insert:
+    - id: canvas-public-web-search
+      name: './canvas-web-search.mjs'
+      inject: [web]
+
+- id: llm-pi-ai
+  config:
+    providers: !!js >-
+      process.env.CANVAS_CUSTOM_PROVIDER === '1' ? {
+        'canvas-custom': {
+          displayName: '自定义接口',
+          apiKeyEnv: 'DEEPSEEK_API_KEY',
+          api: process.env.CANVAS_MODEL_PROTOCOL,
+          baseURL: process.env.CANVAS_MODEL_BASE_URL,
+          defaultContextWindow: Number(process.env.CANVAS_MODEL_CONTEXT_WINDOW || 128000),
+          defaultMaxTokens: Number(process.env.CANVAS_MODEL_MAX_TOKENS || 32768),
+          models: [{ id: process.env.CANVAS_MODEL_ID, contextWindow: Number(process.env.CANVAS_MODEL_CONTEXT_WINDOW || 128000), maxTokens: Number(process.env.CANVAS_MODEL_MAX_TOKENS || 32768) }]
+        }
+      } : {}
+
+- id: compaction-basic
+  config:
+    modelPolicies: !!js >-
+      process.env.CANVAS_CUSTOM_PROVIDER === '1' ? [{
+        provider: 'canvas-custom', model: process.env.CANVAS_MODEL_ID,
+        thresholdRatio: Number(process.env.CANVAS_MODEL_COMPACTION_THRESHOLD_RATIO || 0.7),
+        headroomTokens: Number(process.env.CANVAS_MODEL_SAFETY_TOKENS || 4096),
+        maxTokens: Number(process.env.CANVAS_MODEL_COMPACTION_MAX_TOKENS || 8192)
+      }] : []

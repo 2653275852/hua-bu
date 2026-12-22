@@ -1,0 +1,42 @@
+.card {
+    position: relative;
+    width: min(100%, 320px);
+    overflow: hidden;
+    border: 1px solid var(--activity-border);
+    border-radius: 20px;
+    padding: 14px;
+    background: var(--activity-surface);
+    color: var(--activity-text);
+}
+
+.header { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.avatar { position: relative; width: 52px; height: 56px; flex: none; color: var(--activity-accent); }
+.robot { width: 52px; height: 52px; animation: float 3.2s ease-in-out infinite; }
+.eyes { transform-origin: 26px 27px; animation: blink 6s ease-in-out infinite; }
+.badge {
+    position: absolute; right: -1px; bottom: 0; display: grid; place-items: center;
+    width: 23px; height: 23px; border: 2px solid var(--activity-surface); border-radius: 8px;
+    background: var(--activity-accent-surface); color: var(--activity-accent);
+}
+.copy { flex: 1; min-width: 0; }
+.name { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--activity-accent); }
+.dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: currentColor; }
+.operation { margin: 5px 0 0; font-size: 14px; font-weight: 500; line-height: 1.6; overflow-wrap: anywhere; }
+.skills { margin: 5px 0 0; font-size: 12px; line-height: 1.5; color: var(--activity-muted); overflow-wrap: anywhere; }
+.trace { display: grid; gap: 3px; max-height: 74px; margin-top: 6px; overflow: auto; font-size: 11px; line-height: 1.4; color: var(--activity-muted); overflow-wrap: anywhere; }
+.traceCount { font-weight: 600; color: var(--activity-accent); }
+.traceEntry { margin: 0; }
+.footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 13px; font-size: 12px; color: var(--activity-muted); }
+.runtime { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.runtime span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.elapsed { flex: none; font-variant-numeric: tabular-nums; }
+.track { height: 3px; margin-top: 9px; overflow: hidden; border-radius: 99px; background: var(--activity-track); }
+.beam { display: block; width: 36%; height: 100%; border-radius: inherit; background: var(--activity-accent); animation: travel 2.4s ease-in-out infinite; }
+
+@keyframes float { 0%, 100% { transform: translateY(1px) rotate(-3deg); } 50% { transform: translateY(-2px) rotate(3deg); } }
+@keyframes blink { 0%, 43%, 47%, 100% { transform: scaleY(1); } 45% { transform: scaleY(.15); } }
+@keyframes travel { 0% { transform: translateX(-110%); } 100% { transform: translateX(390%); } }
+@media (prefers-reduced-motion: reduce) {
+    .robot, .eyes, .beam { animation: none; }
+    .beam { width: 100%; opacity: .45; }
+}
