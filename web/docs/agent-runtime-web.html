@@ -398,40 +398,125 @@
             <p>每个模型请求可创建独立调用 trace，记录协议、模型、phase/purpose、估算输入、工具定义与请求快照；收到结果后补 usage、response text 和 tool calls。单次调用 trace 写失败会警告并尽量继续主流程；外层 API 模式建立本轮 turn trace 是更早的独立前置步骤，不能与这里混淆。</p>
           </div>
 
+          <div class="step blue">
+            <h3><span class="step-tag">3.7</span>统一 turn 到 runtime action 的转换</h3>
+            <p>三个协议 adapter 都把原生响应整理成 <code>CanvasAgentModelTurn</code>。<code>content</code> 是给 runtime 解析/显示的正文；<code>toolCalls</code> 中每项包含 call id、工具名和 arguments 对象；可选的 <code>toolError</code> / <code>argumentsError</code> 表示不完整调用；Responses 还保留 <code>responseItems</code> 供下一次 Responses 请求沿用；usage 转成统一的 input/output/total Token。</p>
+            <ol>
+              <li>JSON string arguments 必须可解析为非数组 JSON object；缺失值按空对象处理，字符串乱码或数组会标记 argumentsError。</li>
+              <li>工具名需要非空；缺失工具名得到明确 toolError，不能猜一个工具补上。</li>
+              <li>runtime 通过 <code>normalizeCanvasAgentAction</code> 规整参数，并把本轮真实引用的 nodeId 绑定到要求引用的工具参数。</li>
+              <li>校验通过才进入已加载工具名称集合和执行前保护逻辑。协议层 parse 成功，不代表工具已注册、用户已授权或业务参数有效。</li>
+            </ol>
+            <p>Responses 原始 item history 需要随后续请求保留；Chat/Gemini 则分别按其 role/tool-call 语义序列化工具结果。因此统一 turn 是执行侧接口，不是对历史 wire format 做永久抹平。</p>
+          </div>
+
           <div class="callout red"><strong>统一格式不表示供应商语义完全相同。</strong><span>finish reason、工具 ID 关联、流式事件、usage 单位、reasoning 字段、错误结构和图片编码仍有差异。故障定位需要先看当前选中的 apiMode/channel protocol 和 response trace，再判断统一 turn 的 toolCalls/content；不能仅凭 UI 的“思考中”判断服务商已经接收请求。</span></div>
           <span class="code-path"><a href="../src/services/api/canvas-agent.ts">canvas-agent.ts</a> · <code>requestCanvasAgentTurn</code>、三个协议 adapter、参数解析、兼容错误判断</span>
         </section>
 
         <section id="tools">
           <h2>4. 工具执行与回执</h2>
+          <p>native tool call 和 JSON fallback action 在 runtime 合流成相同的 <code>CanvasAgentAction</code> 后，进入网页工具执行面。注册表定义工具名、参数 Schema、handler 类型和 runtime 名称；dispatcher 只决定走 Skill handler 还是 Canvas handler。它本身不校验用户是否有权写当前画布，也不提交生成任务。</p>
+
           <div class="step blue">
-            <h3><span class="step-tag">DISPATCH</span>模型提出动作，浏览器负责实际执行</h3>
-            <p>模型返回的工具调用先被规范化为 action。网页运行时用工具注册表查找动作定义，再由 dispatcher 在 Skill handler 和 canvas handler 之间分流。工具 Schema 说明模型可请求什么；浏览器 handler 才决定如何访问真实会话、节点和业务 API。</p>
+            <h3><span class="step-tag">4.1</span>action 前置检查与授权边界</h3>
             <ol>
-              <li><strong>检查目标：</strong>将消息引用与本轮上下文绑定到实际节点，校验参数、当前模式、审批状态和请求取消信号。</li>
-              <li><strong>Skill 动作：</strong>进入当前页面连接的 Skill provider，例如列目录或读取正文。</li>
-              <li><strong>画布动作：</strong><code>CanvasAssistantPanel.executeCanvasTool</code> 调用面板传入的 handler，再由 <code>canvas-client-page.tsx</code> 中的 <code>executeCanvasAgentAction</code> 修改或读取真实画布。</li>
-              <li><strong>生成动作：</strong>若具体 action 需要持久化或提交媒体任务，handler 再请求 Go API/Bridge。是否提交成功以工具返回的业务结果为准。</li>
-              <li><strong>结果回传：</strong>action result 写入协议消息的 tool result，再由 <code>runCanvasAgent</code> 请求下一轮模型决策。</li>
+              <li><strong>运行时格式/加载检查：</strong>名称必须属于本轮已装载工具，JSON 参数必须通过解析；未加载组返回错误，整批不执行。</li>
+              <li><strong>任务意图限制：</strong>识别只读要求；未获用户整理要求的排列动作被阻断。专项写入还会检查制作索引、active script 授权和审核状态。</li>
+              <li><strong>任务进度防护：</strong>连续制作时核验节点 ID 来自当前目录、素材搜索是否已完整执行、提交是否已有任务记录、查询频率是否过密。</li>
+              <li><strong>引用绑定：</strong>面板将消息引用绑定为实际 nodeId；画布 handler 对节点类型、节点是否存在和输入引用再次核验。</li>
+              <li><strong>编辑权限：</strong>画布页等待编辑器恢复，再检查 canEditCanvas。只读或权限未恢复时给出 <code>submitted:false</code>，不执行相应写入。</li>
+              <li><strong>特定审批：</strong>API 模式删除节点会显示确认；取消返回 <code>delete_cancelled</code> 且节点保留。其他工具按各自 handler 的明确前置条件执行。</li>
             </ol>
-            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-tools.ts">canvas-agent-tools.ts</a> · <code>CANVAS_AGENT_TOOL_REGISTRY</code></span>
-            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-tool-dispatcher.ts">canvas-agent-tool-dispatcher.ts</a> · <code>dispatchCanvasAgentTool</code></span>
-            <span class="code-path"><a href="../src/app/%28user%29/canvas/%5Bid%5D/canvas-client-page.tsx">canvas-client-page.tsx</a> · <code>executeCanvasAgentAction</code></span>
+            <p>这些检查分散在 runtime、panel wrapper 和 canvas page handler。通过 schema 校验只代表 action 结构合法，不能跳过更靠近真实状态的检查。</p>
           </div>
+
+          <div class="step green">
+            <h3><span class="step-tag">4.2</span>dispatcher 与 handler 的职责层次</h3>
+            <div class="table-wrap"><table>
+              <thead><tr><th>代码位置</th><th>负责什么</th><th>不负责什么</th></tr></thead>
+              <tbody>
+                <tr><td>CANVAS_AGENT_TOOL_REGISTRY</td><td>工具名称、function Schema、handler 分类、runtime 可用范围</td><td>不直接跑模型，也不访问节点数据</td></tr>
+                <tr><td>dispatchCanvasAgentTool</td><td>用工具名找到 registry entry，送到 skill 或 canvas callback</td><td>不替具体工具做领域校验</td></tr>
+                <tr><td>CanvasAssistantPanel.executeCanvasTool</td><td>Skill 文件读取保护、document attachment 分页、续做交接、真实引用绑定、删除确认</td><td>不承载全部节点业务实现</td></tr>
+                <tr><td>canvas-client-page.executeCanvasAgentAction</td><td>当前画布权限、节点和引用校验，读写 nodes/connections，构造或更新生成节点</td><td>不决定下一轮模型应该做什么</td></tr>
+                <tr><td>Go API / Bridge / 上游服务</td><td>按具体 action 承担持久化、生成请求、队列/任务和媒体处理</td><td>不驱动本轮网页 Agent 的协议循环</td></tr>
+              </tbody>
+            </table></div>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-tools.ts">canvas-agent-tools.ts</a> · action types 和 <code>CANVAS_AGENT_TOOL_REGISTRY</code></span>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-tool-dispatcher.ts">canvas-agent-tool-dispatcher.ts</a> · dispatcher</span>
+          </div>
+
+          <div class="step amber">
+            <h3><span class="step-tag">4.3</span>批次顺序、并行与停止点</h3>
+            <p>runtime 将校验后的动作交给 <code>executeActions</code>。如果整批都是互相独立的媒体生成 action，可以并行执行；混合查询/写入批次按顺序等待前一个结果，便于后续 action 读取实际前序状态。因而多个工具在一条 assistant 回复中出现，不保证所有类型都会并行。</p>
+            <p>每项动作开始前检查取消信号和新补充输入。续做画布创建成功后设 handoff 标志，同批后续动作返回 <code>canvas_handoff_completed</code>，避免旧画布继续操作。单个工具抛异常时会捕获成 <code>tool_execution_failed</code> 结果，使 runtime 仍可保存该失败回执并决定是否重试或解释。</p>
+          </div>
+
+          <div class="step blue">
+            <h3><span class="step-tag">4.4</span>生成 action 如何区分“创建草稿”和“提交任务”</h3>
+            <p>图片/视频/音频生成先检查 source node IDs；图片编辑要求有效图片引用；更新已有视频时先确认目标节点类型和是否已有活动任务。接着刷新视频配置、解析工作流输入、验证模型/工作流/对白/音色/时长等输入条件，之后才建立或更新媒体节点及其参考连线。</p>
+            <ul>
+              <li><code>submitted:false</code>：在前置验证阻断，或自动生成关闭、仅保存参数草稿。节点可能已被创建/修改，但没有提交上游任务。</li>
+              <li><code>submitted:true</code>：获得了可用的提交确认/任务标识。还需看 <code>status</code>、<code>taskId</code> 和后续任务查询，不能等同于媒体已完成。</li>
+              <li><code>submitted:null</code>：生成调用异常退出，提交是否到达服务端无法确认。必须先查询原节点/原任务，不可重复盲目提交。</li>
+            </ul>
+            <p>提交前错误会尽量附带 <code>stage</code>、<code>code</code>、<code>nodeId</code> 和原因；运行时或 API 未返回任务 ID 不等于可以随意创建第二个任务。</p>
+          </div>
+
+          <div class="step green">
+            <h3><span class="step-tag">4.5</span>结果结构与模型协议回注</h3>
+            <p>工具结果至少有 <code>ok</code>，可带 <code>code</code>、<code>message</code>，并按操作带 nodeId、createdNodeIds、taskId、status、stage、submitted 等真实字段。runtime 把 action 和结果留在本地运行态，再按本轮工具模式写入协议历史。</p>
+            <ul>
+              <li><strong>native：</strong>保存 assistant tool call，再为每个 call ID 保存独立 role=tool result，满足供应商下一轮协议配对要求。</li>
+              <li><strong>JSON fallback：</strong>保存 assistant JSON 正文，并把全部 action/result 作为 user tool-result feedback。供应商不支持原生工具不等于网页不执行工具。</li>
+              <li><strong>持久化：</strong>onCheckpoint 将状态和协议消息写回 session；API trace 可异步记录 toolResults。模型 history 的持久化形式可能剥离图片载荷。</li>
+              <li><strong>界面：</strong>工具 trace 记录标签和结果摘要，不一定等于完整原始 API payload。最终回复是模型对结果的陈述，不替代 result 字段。</li>
+            </ul>
+          </div>
+
+          <div class="callout amber"><strong>“执行成功”“已提交”“任务完成”是三个不同阶段。</strong><span>读工具的 ok 只说明返回读取结果；生成工具的 ok/submitted 表示 action 处理与提交状态；最终完成还要核对任务状态和媒体结果。报告时优先引用结构化回执，不用模型的概括文字反推未返回的状态。</span></div>
+          <span class="code-path"><a href="../src/app/%28user%29/canvas/components/canvas-assistant-panel.tsx">canvas-assistant-panel.tsx</a> · <code>executeCanvasTool</code></span>
+          <span class="code-path"><a href="../src/app/%28user%29/canvas/%5Bid%5D/canvas-client-page.tsx">canvas-client-page.tsx</a> · <code>executeCanvasAgentAction</code>、生成验证和节点处理</span>
+          <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-runtime.ts">canvas-agent-runtime.ts</a> · result → protocol message → next turn</span>
         </section>
 
         <section id="boundary">
           <h2>5. 状态归属与后端边界</h2>
+          <p>“Agent 在浏览器”指网页内置模式的控制循环、上下文投影和 action 调度在当前标签页运行；不表示所有数据只在内存中，也不表示所有模型流量一定直连供应商。一次 turn 可跨浏览器、模型代理、业务 API、任务队列和媒体 worker，但这些服务不因此变成同一个控制循环。</p>
+          <div class="table-wrap"><table>
+            <thead><tr><th>组件/状态</th><th>主要拥有者</th><th>保存或作用范围</th><th>可确认它做了什么的证据</th></tr></thead>
+            <tbody>
+              <tr><td>控制循环与工具计划</td><td>当前浏览器页的 <code>runCanvasAgent</code></td><td>当前 turn 的临时变量；检查点/结束时回写 session</td><td>turn/model-call trace、事件活动、工具 trace、checkpoint</td></tr>
+              <tr><td>聊天显示消息</td><td><code>CanvasAssistantPanel</code> session store</td><td>user/assistant 气泡、状态和展示用引用</td><td>消息状态与更新后的 session</td></tr>
+              <tr><td>模型协议历史</td><td>浏览器 Agent session</td><td>protocolMessages、归档、checkpoint；请求时按协议转换</td><td>模型调用 request snapshot、该 call 的返回记录</td></tr>
+              <tr><td>当前画布快照/编辑权限</td><td>canvas page/store</td><td>节点、连线、selection 和草稿；handler 操作的是此处真实状态</td><td>画布状态、保存结果、具体 action result</td></tr>
+              <tr><td>文本推理</td><td>配置中的模型端点</td><td>一次请求的上下文和响应；远端服务策略由供应商/代理决定</td><td>所选模型/渠道及模型 call trace；不能仅从“thinking” UI 推断</td></tr>
+              <tr><td>账号模型代理/配置与权限</td><td>Go API 或配置的代理层（按渠道而异）</td><td>设置读取、个人渠道鉴权、模型代理、用户/画布授权</td><td>对应 HTTP/API response 和服务端日志</td></tr>
+              <tr><td>生成任务和队列</td><td>具体 API/工作流/Bridge 服务</td><td>持久任务 ID、排队/运行/成功/失败状态</td><td>提交回执、taskId、后续状态查询和产物</td></tr>
+              <tr><td>最终媒体存储</td><td>应用存储/Bridge/推理服务，依任务路径而定</td><td>生成产物及节点引用</td><td>真实存储 key/URL、媒体元数据和可播放/读取结果</td></tr>
+            </tbody>
+          </table></div>
+
+          <h3>一次文本 + 画布生成的边界切面</h3>
+          <ol>
+            <li>浏览器根据本轮 state 和 context 建立 prompt/tool list，并向配置的模型 endpoint 发起文本请求。</li>
+            <li>模型只返回 text 或 action proposal。它没有浏览器节点对象的直接写权限。</li>
+            <li>浏览器 action handler 检查当前节点、引用、画布可编辑性、当前生成配置以及领域约束。</li>
+            <li>普通画布变更先更新浏览器 nodes/connections 和本地项目草稿，再由相应保存路径持久化；具体 action 的保存时序可能不同。</li>
+            <li>媒体任务 action 请求应用 API 或工作流 endpoint。收到提交回执后，页面记录 taskId/status 并按任务机制获取完成结果。</li>
+            <li>只有真实结果返回到浏览器后，runtime 才将结果回注模型并允许其形成下一步说明。</li>
+          </ol>
+          <p>模型请求可能直连供应商，也可能经同源账号代理；媒体生成又可能请求不同的 Go API、workflow API 或 Bridge。因此“API/Web 模式”不是“所有网络流量都经过同一个 Go API 端点”。需按实际 channel 和 action 查 URL/调用轨迹。</p>
+
+          <h3>哪些证据不能互相替代</h3>
           <div class="boundary-list">
-            <p><strong>浏览器拥有</strong>网页 Agent 的协议消息、阶段、循环控制、引用绑定和画布交互状态。</p>
-            <p><strong>模型服务拥有</strong>本次推理过程，并返回文字或 function call；它不直接读写浏览器内的真实画布。</p>
-            <p><strong>Go API 承担</strong>账号模型代理、权限检查、持久化和媒体任务等具体服务端业务。</p>
-            <p><strong>Bridge/推理服务承担</strong>对应的任务执行与结果服务；具体链路由所调用的画布 action 决定。</p>
+            <p><strong>模型返回 function call</strong>只证明收到一个动作建议；不代表 handler 已运行。</p>
+            <p><strong>工具 <code>ok:true</code></strong>需结合 action 类型；不一定表示媒体生成已提交或完成。</p>
+            <p><strong><code>submitted:true</code> + taskId</strong>表示有提交依据；不代表最终媒体成功。</p>
+            <p><strong>模型最终回答</strong>可以描述结果，但结构化工具/API/task 回执才是状态依据。</p>
           </div>
-          <div class="callout amber">
-            <strong>模型最终文字不是任务成功凭据。</strong>
-            <span>如果操作涉及节点创建或媒体生成，应以工具结果、API 返回、任务 ID 和服务端状态为依据。模型只负责提出下一步决策和解释已返回的结果。</span>
-          </div>
+          <div class="callout amber"><strong>服务端参与某个动作，不等于服务端运行 Agent 主循环。</strong><span>settings/trace/archive/model proxy/生成队列等 API 都可能在一次 turn 中被调用；网页仍负责下一步模型决策和工具结果编排。只有本地 Harness 模式，才由本机 SDK 维护模型会话循环。</span></div>
         </section>
 
         <section id="fallback">
