@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Infinite Canvas 网页内置 Agent 的输入准备、模型请求、工具执行和结果回执流程。">
+  <title>网页内置 Agent 运行流程 · Infinite Canvas</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #172431;
+      --muted: #526170;
+      --line: #d5dde5;
+      --paper: #ffffff;
+      --canvas: #f2f5f7;
+      --blue: #146ca6;
+      --blue-bg: #eaf5fb;
+      --green: #167344;
+      --green-bg: #edf7f0;
+      --red: #9f3c34;
+      --red-bg: #fbefed;
+      --amber: #815600;
+      --amber-bg: #fbf5e8;
+      --code: #f1f4f6;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--canvas);
+      font: 16px/1.65 "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    a { color: #075f98; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    a:hover { color: #093f64; }
+    a:focus-visible { outline: 3px solid #e6a72e; outline-offset: 3px; }
+    code, .mono { font-family: Consolas, "Cascadia Code", monospace; font-size: .94em; }
+    code { padding: .08em .32em; background: var(--code); border-radius: 3px; overflow-wrap: anywhere; }
+    .shell { max-width: 1440px; margin: 0 auto; padding: 28px 32px 64px; }
+    .topline { display: flex; justify-content: space-between; gap: 16px; align-items: center; border-bottom: 1px solid var(--line); padding: 0 0 14px; color: var(--muted); font-size: 13px; }
+    .topline strong { color: var(--ink); font-weight: 650; }
+    .layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 48px; align-items: start; }
+    nav { position: sticky; top: 18px; padding: 22px 0; }
+    nav h2 { margin: 0 0 12px; font-size: 13px; color: var(--muted); font-weight: 700; }
+    nav ol { margin: 0; padding: 0; list-style: none; border-left: 2px solid var(--line); }
+    nav li { margin: 0; }
+    nav a { display: block; padding: 7px 10px 7px 14px; color: #334657; text-decoration: none; font-size: 14px; }
+    nav a:hover { color: var(--blue); background: var(--blue-bg); }
+    main { min-width: 0; }
+    header { padding: 32px 0 24px; border-bottom: 1px solid var(--line); }
+    .eyebrow { margin: 0 0 8px; color: var(--blue); font-size: 13px; font-weight: 700; }
+    h1 { margin: 0; max-width: 900px; font-size: 34px; line-height: 1.2; font-weight: 720; }
+    .lede { max-width: 900px; margin: 14px 0 0; color: #344555; font-size: 18px; }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 18px; color: var(--muted); font-size: 13px; }
+    section { padding: 30px 0; border-bottom: 1px solid var(--line); scroll-margin-top: 22px; }
+    h2 { margin: 0 0 14px; font-size: 23px; line-height: 1.3; }
+    h3 { margin: 22px 0 8px; font-size: 17px; }
+    p { margin: 9px 0; }
+    ul, ol { padding-left: 24px; }
+    li + li { margin-top: 6px; }
+    .callout { margin: 18px 0; padding: 15px 18px; border-left: 4px solid var(--blue); background: var(--blue-bg); }
+    .callout strong { display: block; margin-bottom: 4px; }
+    .callout.green { border-color: var(--green); background: var(--green-bg); }
+    .callout.amber { border-color: #ba851b; background: var(--amber-bg); }
+    .callout.red { border-color: var(--red); background: var(--red-bg); }
+    .flow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 18px 0 6px; }
+    .flow-item { min-width: 0; padding: 13px 14px; background: var(--paper); border-top: 3px solid var(--blue); }
+    .flow-item:nth-child(2), .flow-item:nth-child(4) { border-color: var(--green); }
+    .flow-item:nth-child(3) { border-color: #bd7b13; }
+    .flow-item:nth-child(5) { border-color: var(--red); }
+    .flow-item b { display: block; font-size: 14px; }
+    .flow-item span { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+    .step { padding: 4px 0 24px 20px; border-left: 3px solid var(--line); margin-left: 5px; }
+    .step + .step { margin-top: 8px; }
+    .step.blue { border-color: var(--blue); }
+    .step.green { border-color: var(--green); }
+    .step.amber { border-color: #bd7b13; }
+    .step.red { border-color: var(--red); }
+    .step h3 { margin-top: 0; }
+    .step-tag { display: inline-block; margin-right: 7px; color: var(--muted); font-family: Consolas, monospace; font-size: 12px; }
+    .code-path { display: block; margin: 10px 0; padding: 10px 12px; background: var(--code); border-left: 2px solid #9aa9b6; overflow-wrap: anywhere; }
+    .code-path a { font-family: Consolas, "Cascadia Code", monospace; font-size: 13px; }
+    .diagram { margin: 18px 0 0; padding: 12px; background: #fff; border: 1px solid var(--line); }
+    .diagram img { display: block; width: 100%; height: auto; }
+    figcaption { margin: 9px 3px 2px; color: var(--muted); font-size: 13px; }
+    .table-wrap { overflow-x: auto; margin-top: 12px; }
+    table { width: 100%; border-collapse: collapse; background: var(--paper); font-size: 14px; }
+    th, td { padding: 10px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+    th { color: #263949; background: #e8edf1; font-weight: 700; }
+    td:first-child { white-space: nowrap; }
+    .boundary-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
+    .boundary-list p { padding: 12px 0; border-top: 1px solid var(--line); }
+    .boundary-list strong { display: block; }
+    footer { padding-top: 18px; color: var(--muted); font-size: 13px; }
+    @media (max-width: 950px) {
+      .layout { grid-template-columns: 1fr; gap: 0; }
+      nav { position: static; padding: 14px 0; border-bottom: 1px solid var(--line); }
+      nav ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 600px) {
+      .shell { padding: 14px 17px 40px; }
+      .topline { align-items: flex-start; flex-direction: column; gap: 3px; }
+      h1 { font-size: 28px; }
+      .lede { font-size: 16px; }
+      nav ol { grid-template-columns: 1fr; }
+      .flow, .boundary-list { grid-template-columns: 1fr; }
+      td:first-child { white-space: normal; }
+    }
+    @media print {
+      body { background: #fff; font-size: 11pt; }
+      .shell { max-width: none; padding: 0; }
+      .layout { display: block; }
+      nav { display: none; }
+      header, section { break-inside: avoid; }
+      a { color: inherit; }
+      .diagram { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="topline">
+      <strong>Infinite Canvas · Agent 技术说明</strong>
+      <span>源码核对基线：2026.12.22.2 · 页面类型：静态文档</span>
+    </div>
+    <div class="layout">
+      <nav aria-label="页面目录">
+        <h2>本页目录</h2>
+        <ol>
+          <li><a href="#summary">结论与范围</a></li>
+          <li><a href="#overview">运行概览</a></li>
+          <li><a href="#input">1. 输入与上下文</a></li>
+          <li><a href="#loop">2. 浏览器控制循环</a></li>
+          <li><a href="#model">3. 模型协议请求</a></li>
+          <li><a href="#tools">4. 工具执行与回执</a></li>
+          <li><a href="#boundary">5. 状态与后端边界</a></li>
+          <li><a href="#fallback">回退与错误处理</a></li>
+          <li><a href="#comparison">与 DeepSeek Harness 对照</a></li>
+          <li><a href="#code">关键代码索引</a></li>
+        </ol>
+      </nav>
+
+      <main>
+        <header>
+          <p class="eyebrow">WEB AGENT · API/WEB MODE</p>
+          <h1>网页内置 Agent 运行流程</h1>
+          <p class="lede">从用户输入到模型决策、画布工具执行和结果回执，主控制循环运行在浏览器中。Go API 提供需要的代理与业务服务，不负责驱动模型的每一步推理。</p>
+          <div class="meta">
+            <span>适用模式：<code>api</code> / <code>web</code></span>
+            <span>核对基线：<code>2026.12.22.2</code></span>
+            <span><a href="agent-runtime-architecture.md">打开完整架构对照 Markdown</a></span>
+          </div>
+        </header>
+
+        <section id="summary">
+          <h2>结论与范围</h2>
+          <div class="callout green">
+            <strong>模型编排在网页，画布动作也由网页执行。</strong>
+            <span><code>CanvasAssistantPanel</code> 组装本轮输入，<code>runCanvasAgent</code> 驱动多轮模型/工具循环；模型协议适配器返回决策，网页把工具请求交给共享注册表与画布处理器。Go API 只在数据持久化、账号代理、任务排队等具体业务动作需要时介入。</span>
+          </div>
+          <p>这里的“Agent”不是单次 HTTP 请求。一次用户输入可能经历多次模型请求：模型先要求读取画布，网页执行读取并回传结果，模型再决定是否继续调用工具，直到返回最终文字、遇到错误或用户停止。</p>
+        </section>
+
+        <section id="overview">
+          <h2>运行概览</h2>
+          <div class="flow" aria-label="网页内置 Agent 顺序">
+            <div class="flow-item"><b>输入与上下文</b><span>用户消息、会话、画布、引用和 Skill</span></div>
+            <div class="flow-item"><b>网页控制循环</b><span>预算、阶段、工具选择和步骤限制</span></div>
+            <div class="flow-item"><b>模型协议适配</b><span>Chat Completions、Responses、Gemini</span></div>
+            <div class="flow-item"><b>浏览器工具执行</b><span>Skill 分流或真实画布操作</span></div>
+            <div class="flow-item"><b>结果回执</b><span>追加工具结果并开始下一轮决策</span></div>
+          </div>
+          <figure class="diagram">
+            <img src="agent-runtime-architecture.svg" alt="网页内置 Agent 与 DeepSeek Harness 的模型循环和共享画布执行面架构图">
+            <figcaption>整体对照图：左侧为浏览器控制的网页 Agent，右侧为本机 SDK 控制的 DeepSeek Harness。两者的模型循环不同，共用浏览器画布执行面。</figcaption>
+          </figure>
+        </section>
+
+        <section id="input">
+          <h2>1. 输入与上下文准备</h2>
+          <div class="step blue">
+            <h3><span class="step-tag">PANEL</span>CanvasAssistantPanel 建立本轮执行输入</h3>
+            <p>面板读取当前会话与模式，准备用户文本、已选模型/渠道配置、协议历史和 Agent 状态。页面同时提供当前画布上下文读取函数，因此模型后续需要节点详情时，读取目标仍由活动画布决定。</p>
+            <ul>
+              <li><strong>会话状态：</strong><code>protocolMessages</code>、Agent phase、历史归档、上下文检查点和连续任务进度。</li>
+              <li><strong>引用：</strong>来自消息绑定的节点、附件或图片。若模型允许看图，前端会把可用图片引用整理成模型可接收的数据。</li>
+              <li><strong>Skill：</strong>本轮显式选择的正文及其来源；后续 Skill 查询由工具分发器处理。</li>
+              <li><strong>渠道容量：</strong>API 模式按本轮实际选中的渠道读取上下文窗口，失败时使用明确标注的保守预算。</li>
+              <li><strong>请求分类：</strong>按阶段、用户文字和当前画布上下文识别意图，据此裁剪或扩展本轮工具组。</li>
+            </ul>
+            <p>这一步还决定运行分支：<code>mode === "api"</code> 时调用浏览器的 <code>runCanvasAgent</code>；本地 Harness 分支改由 <code>useLocalAgent</code> 发起 RPC，后续不进入网页模型循环。</p>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/components/canvas-assistant-panel.tsx">src/app/(user)/canvas/components/canvas-assistant-panel.tsx</a> · <code>CanvasAssistantPanel</code>、<code>executionInput</code>、<code>executeCanvasTool</code></span>
+          </div>
+        </section>
+
+        <section id="loop">
+          <h2>2. 浏览器控制循环</h2>
+          <div class="step green">
+            <h3><span class="step-tag">RUNTIME</span>runCanvasAgent 维护每轮决策状态</h3>
+            <p>运行时先把本轮用户输入整理为协议消息，识别请求阶段和类型，按请求类别预算压缩历史；随后形成系统提示词和本轮工具集合，并进入有步骤上限的循环。</p>
+            <ol>
+              <li>调用模型适配器，拿到文本、工具调用或协议错误。</li>
+              <li>如果模型返回工具调用，解析名称与参数，做引用绑定、读写规则及运行时校验。</li>
+              <li>执行被允许的 Skill 或画布工具，把结构化结果追加到对话协议消息。</li>
+              <li>携带更新后的状态、历史和工具结果再次请求模型，直到模型回复、请求失败、达到步骤限制或收到停止信号。</li>
+            </ol>
+            <p>每轮循环可能继续压缩历史、写入归档、更新任务检查点或接收用户补充。它们属于浏览器 Agent 的控制策略，不是 Go API 代替模型作决定。</p>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-runtime.ts">src/app/(user)/canvas/agent/canvas-agent-runtime.ts</a> · <code>runCanvasAgent</code>、<code>executeActions</code>、<code>protocolMessages</code></span>
+          </div>
+        </section>
+
+        <section id="model">
+          <h2>3. 模型协议请求</h2>
+          <div class="step amber">
+            <h3><span class="step-tag">HTTP</span>requestCanvasAgentTurn 统一请求与解析</h3>
+            <p>适配层将当前配置、系统提示词、协议消息、工具 Schema、输出预算和取消信号转换为上游协议。它负责发送请求和解析响应，不负责执行模型给出的画布操作。</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>协议</th><th>请求形态</th><th>返回内容</th></tr></thead>
+                <tbody>
+                  <tr><td>Chat Completions</td><td><code>/chat/completions</code>，可带原生 function tools 或 JSON Schema</td><td>文本、reasoning、tool_calls 与 usage</td></tr>
+                  <tr><td>Responses</td><td><code>/responses</code>，将消息和工具转换成 Responses input/output items</td><td>文本片段、function call、结束状态与 usage</td></tr>
+                  <tr><td>Gemini</td><td><code>generateContent</code> / <code>streamGenerateContent</code> 或配置的代理</td><td>parts、functionCall、finish reason 与 usage metadata</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p><code>aiApiUrl</code> 按渠道配置生成请求地址：渠道设置了账号代理时可走同源 <code>/huabu/api/v1/...</code>；本地或直连渠道则按配置访问模型服务。响应协议不同，但最终整理为网页 Agent 消费的统一 turn 结果。</p>
+            <span class="code-path"><a href="../src/services/api/canvas-agent.ts">src/services/api/canvas-agent.ts</a> · <code>requestCanvasAgentTurn</code>、<code>requestCompletion</code></span>
+          </div>
+        </section>
+
+        <section id="tools">
+          <h2>4. 工具执行与回执</h2>
+          <div class="step blue">
+            <h3><span class="step-tag">DISPATCH</span>模型提出动作，浏览器负责实际执行</h3>
+            <p>模型返回的工具调用先被规范化为 action。网页运行时用工具注册表查找动作定义，再由 dispatcher 在 Skill handler 和 canvas handler 之间分流。工具 Schema 说明模型可请求什么；浏览器 handler 才决定如何访问真实会话、节点和业务 API。</p>
+            <ol>
+              <li><strong>检查目标：</strong>将消息引用与本轮上下文绑定到实际节点，校验参数、当前模式、审批状态和请求取消信号。</li>
+              <li><strong>Skill 动作：</strong>进入当前页面连接的 Skill provider，例如列目录或读取正文。</li>
+              <li><strong>画布动作：</strong><code>CanvasAssistantPanel.executeCanvasTool</code> 调用面板传入的 handler，再由 <code>canvas-client-page.tsx</code> 中的 <code>executeCanvasAgentAction</code> 修改或读取真实画布。</li>
+              <li><strong>生成动作：</strong>若具体 action 需要持久化或提交媒体任务，handler 再请求 Go API/Bridge。是否提交成功以工具返回的业务结果为准。</li>
+              <li><strong>结果回传：</strong>action result 写入协议消息的 tool result，再由 <code>runCanvasAgent</code> 请求下一轮模型决策。</li>
+            </ol>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-tools.ts">canvas-agent-tools.ts</a> · <code>CANVAS_AGENT_TOOL_REGISTRY</code></span>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-tool-dispatcher.ts">canvas-agent-tool-dispatcher.ts</a> · <code>dispatchCanvasAgentTool</code></span>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/%5Bid%5D/canvas-client-page.tsx">canvas-client-page.tsx</a> · <code>executeCanvasAgentAction</code></span>
+          </div>
+        </section>
+
+        <section id="boundary">
+          <h2>5. 状态归属与后端边界</h2>
+          <div class="boundary-list">
+            <p><strong>浏览器拥有</strong>网页 Agent 的协议消息、阶段、循环控制、引用绑定和画布交互状态。</p>
+            <p><strong>模型服务拥有</strong>本次推理过程，并返回文字或 function call；它不直接读写浏览器内的真实画布。</p>
+            <p><strong>Go API 承担</strong>账号模型代理、权限检查、持久化和媒体任务等具体服务端业务。</p>
+            <p><strong>Bridge/推理服务承担</strong>对应的任务执行与结果服务；具体链路由所调用的画布 action 决定。</p>
+          </div>
+          <div class="callout amber">
+            <strong>模型最终文字不是任务成功凭据。</strong>
+            <span>如果操作涉及节点创建或媒体生成，应以工具结果、API 返回、任务 ID 和服务端状态为依据。模型只负责提出下一步决策和解释已返回的结果。</span>
+          </div>
+        </section>
+
+        <section id="fallback">
+          <h2>回退与错误处理</h2>
+          <ul>
+            <li><strong>工具格式兼容：</strong>先尝试原生工具调用；上游不兼容时可依次回退到结构化 JSON、提示词 JSON。运行时会把解析结果仍交给同一网页 dispatcher。</li>
+            <li><strong>网络短暂失败：</strong>模型响应尚未到达时可按有限次数重试；已经执行完的画布 action 不随模型请求重试而重放。</li>
+            <li><strong>上下文超限：</strong>运行时压缩或归档历史后继续；无法恢复时返回明确错误，不把失败归咎于工具执行成功。</li>
+            <li><strong>停止与页面状态：</strong>AbortSignal 控制尚在进行的请求和工具流程。网页标签是执行面，Harness/网页之间断开会影响其画布工具调用；网页内置模式也需要活动页面来执行画布 handler。</li>
+            <li><strong>媒体提交不确定：</strong>如果后端未确认提交状态，不因模型再次请求而盲目重提；先按已有任务结果查询。</li>
+          </ul>
+        </section>
+
+        <section id="comparison">
+          <h2>与 DeepSeek Harness 对照</h2>
+          <p>网页内置 Agent 与 Harness 共用画布工具定义和浏览器执行入口，但控制循环和模型会话不共用。</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>环节</th><th>网页内置 <code>api/web</code></th><th>DeepSeek Harness <code>dsh</code></th></tr></thead>
+              <tbody>
+                <tr><td>控制循环</td><td>浏览器 <code>runCanvasAgent</code></td><td>本机 Node DeepSeek Agent SDK</td></tr>
+                <tr><td>模型调用</td><td>浏览器调用 <code>requestCanvasAgentTurn</code></td><td>SDK 内部 <code>session.run</code></td></tr>
+                <tr><td>工具回传</td><td>浏览器进程内 dispatcher 和 action handler</td><td>SDK → MCP 子进程 → 本机 Agent HTTP → 网页轮询 → 浏览器 handler → 原路返回</td></tr>
+                <tr><td>共享部分</td><td colspan="2"><code>CANVAS_AGENT_TOOL_REGISTRY</code>、工具语义及浏览器侧 Skill/画布执行器</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>完整服务端队列和 Harness 的 RPC 生命周期见 <a href="agent-runtime-architecture.md">完整运行架构说明</a>。</p>
+        </section>
+
+        <section id="code">
+          <h2>关键代码索引</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>责任</th><th>源码入口</th></tr></thead>
+              <tbody>
+                <tr><td>页面输入、模式分流、执行组装</td><td><a href="../src/app/%28user%29/canvas/components/canvas-assistant-panel.tsx">canvas-assistant-panel.tsx</a></td></tr>
+                <tr><td>网页模型/工具控制循环</td><td><a href="../src/app/%28user%29/canvas/agent/canvas-agent-runtime.ts">canvas-agent-runtime.ts</a></td></tr>
+                <tr><td>模型 API 协议与响应解析</td><td><a href="../src/services/api/canvas-agent.ts">services/api/canvas-agent.ts</a></td></tr>
+                <tr><td>请求意图分类与工具裁剪</td><td><a href="../src/app/%28user%29/canvas/agent/canvas-agent-request-routing.ts">canvas-agent-request-routing.ts</a></td></tr>
+                <tr><td>共享工具注册表和 Schema</td><td><a href="../src/app/%28user%29/canvas/agent/canvas-agent-tools.ts">canvas-agent-tools.ts</a></td></tr>
+                <tr><td>Skill / canvas handler 分流</td><td><a href="../src/app/%28user%29/canvas/agent/canvas-agent-tool-dispatcher.ts">canvas-agent-tool-dispatcher.ts</a></td></tr>
+                <tr><td>真实节点和画布 action</td><td><a href="../src/app/%28user%29/canvas/%5Bid%5D/canvas-client-page.tsx">canvas-client-page.tsx</a></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <footer>本文根据源码快照 <code>2026.12.22.2</code> 核对。HTML 为静态页面，不运行 Agent，也不连接模型或画布服务。</footer>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

@@ -49,4 +49,4 @@ Harness 执行中补充直接通过 `turn/steer` 进入原生下一步决策，�
 
 ## Agent 运行架构
 
-网页内置 `api/web` 与本机 `dsh` 使用不同的模型会话和控制循环，但共用画布工具定义及浏览器画布执行面。启动路径、工具调用回传方式和关键源码入口见 [Agent 运行架构](docs/agent-runtime-architecture.md)（[架构图](docs/agent-runtime-architecture.svg)）。
+网页内置 `api/web` 与本机 `dsh` 使用不同的模型会话和控制循环，但共用画布工具定义及浏览器画布执行面。见[网页模式详细 HTML 页面](docs/agent-runtime-web.html)、[完整 Agent 运行架构](docs/agent-runtime-architecture.md)和[架构图](docs/agent-runtime-architecture.svg)。

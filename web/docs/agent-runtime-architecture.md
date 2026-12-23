@@ -2,6 +2,8 @@
 
 基于源码快照 `2026.12.22.2` 核对。本文说明画布侧的网页内置 Agent（`api/web` 模式）与连接本地 DeepSeek Harness（`dsh` 模式）的启动、推理、工具调用和数据边界。
 
+网页模式的详细分步页面：[打开 HTML 技术页面](agent-runtime-web.html)。
+
 ## 结论
 
 **两种模式不是同一条 Agent 执行流程。** 网页内置模式在浏览器中执行 `runCanvasAgent`，由前端组装上下文、选择工具、循环请求模型并处理工具回执。DeepSeek Harness 模式由本机 `source/agent` Node 服务启动 DeepSeek Agent SDK；网页负责会话面板、画布上下文、审批和工具执行，SDK 通过 MCP 请求工具。

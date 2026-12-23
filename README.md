@@ -1,6 +1,6 @@
 # hua-bu
 
-当前业务源码基于 `2026.12.22.2` 整理；`2026.12.23.2` 仅增加 Agent 运行架构文档，业务代码未改。
+当前业务源码基于 `2026.12.22.2` 整理；`2026.12.23.3` 增加 Agent 详细 HTML 技术页，业务代码未改。
 
 ## 目录
 
@@ -20,7 +20,7 @@
 
 ## Agent 运行架构
 
-网页内置 Agent 和本机 DeepSeek Harness 不共用模型会话与控制循环，但共用画布工具定义和浏览器执行面。详见 [运行流程与代码入口](web/docs/agent-runtime-architecture.md) 和 [架构图](web/docs/agent-runtime-architecture.svg)。
+网页内置 Agent 和本机 DeepSeek Harness 不共用模型会话与控制循环，但共用画布工具定义和浏览器执行面。详见 [网页模式详细流程](web/docs/agent-runtime-web.html)、[完整运行流程与代码入口](web/docs/agent-runtime-architecture.md) 和 [架构图](web/docs/agent-runtime-architecture.svg)。
 
 ## 说明
 
