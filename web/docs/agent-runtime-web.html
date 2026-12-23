@@ -265,6 +265,69 @@
             <span class="code-path"><a href="../src/app/%28user%29/canvas/components/canvas-assistant-panel.tsx">canvas-assistant-panel.tsx</a> · <code>executionInput</code>、run 分支与 callbacks</span>
           </div>
 
+          <div class="step amber">
+            <h3><span class="step-tag">1.9</span>广告、短剧、长篇分集：先区分任务分类层级</h3>
+            <p>“广告 / 短剧 / 长篇短剧”是创作内容与生产方式；代码里的 <code>requestKind</code> 只有 conversation、node_inspection、creation、continuation、audit 五种通用请求类别。它们不是同一张枚举表里的互斥选项。</p>
+            <div class="table-wrap"><table>
+              <thead><tr><th>用户目标示例</th><th>通用 kind</th><th>细分路由与阶段</th><th>连续分集模式</th></tr></thead>
+              <tbody>
+                <tr><td>“写一版新品 30 秒广告脚本，先只写文案”</td><td><code>creation</code></td><td>广告方法标记 <code>ad</code>；文本/剧本方法。显式“只写”留在当前脚本阶段。</td><td>否，不建立分集进度。</td></tr>
+                <tr><td>“做一个产品广告视频”</td><td><code>creation</code></td><td>视频方法 + 广告标记；具体工作流仍由视频 handler 校验。</td><td>否。多镜头广告不等于多集连续任务。</td></tr>
+                <tr><td>“只写第 30 集剧本”</td><td><code>creation</code></td><td>文本/剧本阶段；不把剧本写作自动扩成整集媒体流程。</td><td>否。已有制作索引时可以读取，但本句未授权整集生成。</td></tr>
+                <tr><td>“制作第 30 集”</td><td><code>creation</code></td><td>明确整集制作；检查现有剧本、索引、节点和任务后按缺项推进。</td><td>是。</td></tr>
+                <tr><td>“制作 30 到 60 集”</td><td><code>creation</code></td><td>范围 31 集；结合制作索引和实时状态按集推进。</td><td>是。最大 step 按范围计算并受全局上限约束。</td></tr>
+                <tr><td>phase 已开始后输入“继续”</td><td><code>continuation</code></td><td>承接当前 phase、productionProgress 和画布事实。</td><td>看已有任务/本轮授权；不自动扩大范围。</td></tr>
+              </tbody>
+            </table></div>
+            <p>判断顺序是：先分类通用 requestKind，再由 <code>routeCanvasAgentMethods</code> 识别 script/ad/storyboard/assets/image/video/audio/composition 等方法。广告标记选择广告创作辅助方法，不自动等于全流程授权。短剧“写剧本”“制作单集”“制作多集范围”也要按用户明确动词和范围区分。</p>
+            <div class="callout amber"><strong>完整任务授权与集数范围由当前 userText 的规则识别决定。</strong><span>例如“制作 30 到 60 集”能解析为 31 集范围；“只写第 30 集剧本”刻意不进入整集生成。像“看看 30 到 60 集怎么办”属于咨询，不因出现数字就提交制作任务。含糊表达需要先厘清，不能只看画布标题替用户扩展授权。</span></div>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-stage-flow.ts">canvas-agent-stage-flow.ts</a> · 整集与范围识别</span>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-method-routing.ts">canvas-agent-method-routing.ts</a> · 广告、剧本、媒体方法路由</span>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-request-routing.ts">canvas-agent-request-routing.ts</a> · requestKind 和工具组</span>
+          </div>
+
+          <div class="step green">
+            <h3><span class="step-tag">1.10</span>同一长篇 session 制作 30—60 集时，模型上下文怎样读取</h3>
+            <p>假设用户在同一画布、同一 Agent session 已讨论 60 集并进行了多轮交流，随后明确要求“制作 30 到 60 集”。系统不会把 60 集剧本和全部旧聊天一次塞进 prompt；它在每轮合并四类上下文：</p>
+            <div class="flow" aria-label="长篇短剧上下文读取层次">
+              <div><b>A · 活跃对话</b>当前 session 的近期协议消息</div>
+              <div><b>B · 旧讨论线索</b>checkpoint 与相关归档片段</div>
+              <div><b>C · 画布目录</b>实时轻量节点/任务清单</div>
+              <div><b>D · 制作索引</b>版本、分集 scope、work items</div>
+              <div><b>E · 当前集原文</b>按真实 nodeId 读取正文</div>
+              <div><b>F · 工具回执</b>写回进度并刷新下一轮输入</div>
+            </div>
+            <ol>
+              <li><strong>读取的是当前 session，不是所有 chat session。</strong>同一 session 的 protocolMessages 进入本轮；切换到新 session 不会自动并入旧 session 全文。但两者指向同一画布时，实时节点和制作索引仍可提供已保存项目事实。</li>
+              <li><strong>历史先压缩，再按关键词召回。</strong>creation 类近期协议历史预算最多约 10,000 Token（同时受模型输入预算的 18% 限制）；更老完成轮次转入 archive 并生成 checkpoint。长篇连续批次另有 24,000 Token 历史整理阈值。归档召回用本轮 userText 搜索，最多 4 轮，最多约 3,500 Token 或输入预算的 8%；只给相关摘要/摘录，不保证把所有早期讨论逐字恢复。</li>
+              <li><strong>上下文函数每轮读取当前画布状态。</strong><code>getContext(state)</code> 调用时从当前 nodes/connections/selection 取值。程序可获得完整轻量 progressNodes；发送给模型的 creation 节点索引一般最多 120 项，重点保留 selection、制作索引和状态异常项。摘要/标题供定位，完整剧本文字不会因为它在画布上就全部进入 prompt。</li>
+              <li><strong>30—60 变成明确任务范围。</strong>范围解析为 31 集；runtime 按连续整集策略运行并创建/更新 productionProgress。若新范围不同于 session 内旧进度，会换成新 goal/range 并重新确定 currentEpisode。任务进度与当前 index、完整轻量目录中真实节点状态对账，优先处理范围内最早的未完成项；已提交任务有真实 taskId 时可记录为后台运行，不当作已成功。</li>
+              <li><strong>每个模型 turn 加当前集任务锚点。</strong>锚点携带原始目标、范围、currentEpisode/scope、当前集工作项/分段计划、当前集真实 node inventory、既有 taskId、下一动作和本轮已成功读取的证据。它不是新授权，也不是把全部范围的节点全文复制进 prompt。</li>
+              <li><strong>原文按需读。</strong>制作索引先定位 active/candidate 剧本版本及 nodeId；模型对当前集需要精确引用的剧本、分段表调用 get_node。读不到的未来集或未提供的剧本正文不会凭标题补造。当前 episode inventory 用真实回执和完整轻量目录维护。</li>
+              <li><strong>每项工具操作后重新对账。</strong>创建/更新和媒体提交回执更新 productionProgress；下一模型决策重新读取画布。范围内完成集被跳过，失败/unknown 项按专门状态核验；submitted/running 不伪报为成片 success。</li>
+            </ol>
+            <p>制作索引的 prompt 投影也有界：至多 40 个 script version、80 个 scope、每个 scope 最多 20 个 work item 摘要。60 个 episode scope 可在 80 的投影上限内，但一个 scope 下超过 20 项仍会省略；省略表示需用索引/节点工具分页或按 ID 查，不表示数据不存在。当前集 inventory 按完整轻量目录核对；任务锚点最多摘要 48 个 current work items，已读证据总预算约 18,000 字符，单条 get_node 证据最多 6,000 字符。精确正文仍通过 get_node 读取。</p>
+            <div class="callout"><strong>长篇续作的可靠来源顺序</strong><br>本轮最新指令 → 当前 productionProgress/task anchor → 结构化制作索引 → 当前节点和任务真实回执 → 按需读取的原文 → 相关历史归档摘录。checkpoint 和旧聊天帮助找回决策线索，但不覆盖当前画布状态。</div>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-memory.ts">canvas-agent-memory.ts</a> · active history compaction / archive recall</span>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-task-focus.ts">canvas-agent-task-focus.ts</a> · range reconciliation / episode task anchor</span>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-context.ts">canvas-agent-context.ts</a> · live context and bounded projection</span>
+          </div>
+
+          <div class="step blue">
+            <h3><span class="step-tag">1.11</span>输入与上下文例子</h3>
+            <div class="table-wrap"><table>
+              <thead><tr><th>用户输入</th><th>主要路径</th><th>会带入的资料</th><th>明确不等于</th></tr></thead>
+              <tbody>
+                <tr><td>“写一版新品 30 秒广告脚本，先只写文案”</td><td>creation / script + ad</td><td>当前广告 brief/引用、近期确认和相关归档</td><td>不自动生图、生视频或新建分集索引</td></tr>
+                <tr><td>“按已确认角色设定写第 1 集剧本”</td><td>creation / script</td><td>当前画布人物目录；必要时按 nodeId 读设定原文</td><td>不自动完成该集媒体制作</td></tr>
+                <tr><td>“制作第 1 集”</td><td>explicit full episode</td><td>读取或建立制作索引，对账第 1 集已有剧本、分镜、参考和生成任务</td><td>不重做已有成功项，不自行确认未采用的 active 剧本</td></tr>
+                <tr><td>“制作 30 到 60 集”</td><td>creation + continuous range，31 集</td><td>当前 session 近期历史、少量相关归档、实时轻量目录、索引摘要和当前最早未完成集的任务锚点</td><td>不重放 60 集全部聊天和剧本全文</td></tr>
+                <tr><td>“继续”</td><td>当前 phase 非 intake 时为 continuation</td><td>state/progress、当前画布和索引、相关近期历史</td><td>没有可恢复证据时不臆造此前会话内容</td></tr>
+              </tbody>
+            </table></div>
+            <p>广告/单集示例的“相关归档”仍受本轮输入关键词匹配与 Token 上限约束；最关键的产品约束、人物设定、正式剧本版本若只存在于很久以前的聊天，不能保证每次召回。长项目应将确认事实保存在制作索引或可定位的画布节点，并在新 session 明确引用/指出范围。</p>
+          </div>
+
           <details>
             <summary>查看哪些准备失败会发生在第一次主模型调用之前</summary>
             <ul>

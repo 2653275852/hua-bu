@@ -178,3 +178,51 @@ API 分支最终是 `await runCanvasAgent(executionInput)`。本地模式的 `ru
 假设用户引用一个 20,000 字符的剧本附件和一个图片节点，输入“分析这份剧本和这张图，先不要生成”，并手选一个当前可用 Skill：首先 resolve 引用并保留真实图片 nodeId、document ID；校验 Skill；刷新模型配置、建立轨迹、查询容量；支持看图时构造图片输入，不支持时只保留文字/ID提示。
 
 由于附件超过 12,000 字符，本轮先提供 1,200 字符预览与总长度；模型需要完整依据时分页 get_node。该请求通常进入 node_inspection；分类还取决于当前 phase 和实际文字，最终工具集合以路由结果为准。当前图是否确实被模型看见，要结合看图能力、真实请求载荷及模型/API 返回判断。这个例子只解释静态代码路径，未提交真实模型或生成任务。
+
+## 1.13 广告、短剧和长篇分集不是同一级分类
+
+对话层 `requestKind` 只有 `conversation`、`node_inspection`、`creation`、`continuation`、`audit`。广告/短剧是下一级的创作方法和阶段规则；长篇分集范围还会触发连续任务进度，不是额外的一种 requestKind。
+
+广告词会设置 `route.ad`；纯广告脚本通常也路由 script/text 方法，要求广告视频则路由 video，可能同时保留 ad 方法标记。一个有多个内部节拍的广告片段仍可能使用单视频的多镜头方法，不等于多集连续制作。短剧也要区分“写剧本”和“完成一集”：只写第30集剧本仍是阶段创作；明确制作第30集或制作30到60集才进入整集/范围规则。
+
+| 用户输入 | 代码分流 | 主要边界 |
+| --- | --- | --- |
+| “写一版新品30秒广告脚本，先只写文案” | creation；script/ad | 当前剧本阶段交付，不自行生图/视频，不因广告建立 episode index |
+| “做一个产品广告视频” | creation；video/ad | 读取视频配置/引用并校验 handler；不是多集任务 |
+| “只写第30集剧本” | creation；script | 只写剧本，不授权整集媒体生成 |
+| “制作第30集” | creation；explicit full episode | 读取/创建制作索引，对账该集已存节点和任务后按缺项推进 |
+| “制作30到60集” | creation；range + continuous | 31集范围，逐集读取制作进度和当前真实节点状态 |
+| phase 已开始后说“继续” | continuation | 从已有 state、索引和画布状态恢复，不自动扩大目标范围 |
+
+分类由本轮文字、phase 和 live context 的本地规则组合决定。复杂简称或矛盾表达不能只看画布标题替用户推断授权；长篇任务应把范围、制作还是只写剧本说清楚。
+
+## 1.14 同一长篇 session 已讨论很多轮，后来要求制作第30—60集
+
+假设一个60集项目在同一画布、同一个 Agent session 中已有很多轮讨论。系统不会把60集剧本和全部旧聊天一次性塞进prompt，而是合并近期协议消息、归档线索、实时画布目录、制作索引、当前集任务锚点和按需读取的精确正文。
+
+1. **活动聊天历史。**本轮读取的是当前 session 的 `protocolMessages`，不是所有 session 的 `messages` 气泡全集。creation 类近期历史预算最多约10,000 Token，同时受输入预算18%限制。更早的已完成轮次转入归档/checkpoint；当前未完成轮次不随意拆开工具 call/result 配对。
+2. **历史归档召回。**用本轮新输入作 query；creation 类最多取4轮，预算最多3,500 Token或输入预算的8%。它按关键词、userText、归档摘要/searchText 和节点 ID 排序，只加入相关摘要/片段，不保证把早期交流逐字恢复。旧聊天里有而本轮 query 未提及的角色约束可能没有被本次归档召回。
+3. **Checkpoint。**历史压缩时生成确定性 checkpoint 并将旧轮原始证据归档。成功回合后还可能异步生成 rolling checkpoint。checkpoint 是便于续聊的线索，不是制作索引，也不代表原聊天被删除。
+4. **实时画布。**每轮调用 `getContext(state)` 读取当前 nodes/connections/selection。完整轻量 `progressNodes` 给程序作进度核对，不全量发送给模型；creation 模型投影通常最多120项。标题/短摘要用于定位，全文需要按真实 nodeId 调 `get_node`。
+5. **制作索引。**明确30—60范围会带入制作索引能力；已有索引先读，缺少时依整集生产规则创建。索引摘要最多40个 script version、80个 scope、每个 scope最多20个 work-item 摘要；60个 scope在80的上限内，但很多 work item 可能省略。精简不等于数据不存在，使用索引/节点工具进一步查询。
+6. **productionProgress 对账。**taskFocus 以当前范围和实时轻量目录核对节点、脚本版本、状态、taskId 与提交回执。范围改变时更新 goal/range 并重新选 currentEpisode；已成功或已有有效任务的集按真实状态识别，优先处理范围内最早缺项，而不是把所有集正文同时加载。
+7. **当前集任务锚点。**每次模型请求携带当前集/scope、进度和 work item、真实 node inventory、segment plan、已提交 taskId、下一动作及本轮成功读取证据。任务锚点按工具结果重建，不是历史聊天摘要，也不会新增授权。
+8. **按需读取剧本。**索引定位 active/candidate 剧本版本与真实 nodeId；对当前工作项需要精确句子、分段表或对白时才读正文。未来集不因范围覆盖到60就自动遍历其全部原文；连续制作有当前集查询保护。
+9. **工具结果后再读一次。**真实创建/更新、生成提交和任务查询回执写回 state/checkpoint。下一步重新读取实时画布，避免继续基于旧 snapshot；submitted/running 保留为后台任务，不报作媒体 success。
+
+连续制作还有独立约24,000 Token的批次历史整理阈值。范围31集时最大step为 `min(512, 96 × 31)`，最终受512全局上限限制；它控制执行回合数，不代表31集正文都可/会进入同一次模型请求。
+
+**例子：**讨论过第1—29集后输入“制作30到60集” → 识别31集范围和连续创作 → 超出近期预算的对话被摘要/归档 → 只召回本轮查询匹配的少量旧线索 → 实时扫描轻量目录并读索引 → 依据真实状态确定当前最早未完成集 → 锚点只带当前集工作项及已读回执 → 按 nodeId 读取本集缺少的精确剧本 → 执行并保存工具结果 → 下一轮以更新后的画布状态继续。
+
+切换到新 chat session 后，旧 session 逐字聊天/归档不会自动合并；同一画布的节点、制作索引和任务状态仍可读取。跨会话要稳定续作，关键创作决定和进度应写入索引或可定位节点，而不能只留在早期聊天里。
+
+当前集任务锚点最多摘要48个 current work items；已成功工具回执证据总预算约18,000字符，单条 get_node 回执最多6,000字符，其他回执最多3,500字符。超限会明确截断；摘要不足时按缺失的nodeId/offset补读，不将未读原文当成已提供。
+
+相关代码：[范围识别与 continuous flag](../src/app/%28user%29/canvas/agent/canvas-agent-stage-flow.ts#L20)、[广告/剧本/媒体方法路由](../src/app/%28user%29/canvas/agent/canvas-agent-method-routing.ts#L6)、[归档检索](../src/app/%28user%29/canvas/agent/canvas-agent-memory.ts#L115)、[连续任务 reconcile](../src/app/%28user%29/canvas/agent/canvas-agent-task-focus.ts#L129)、[任务锚点生成](../src/app/%28user%29/canvas/agent/canvas-agent-task-focus.ts#L490)。
+
+## 1.15 常见误解
+
+- 大模型窗口不等于所有历史、节点和剧本会被发送；active history、archive recall、node projection、task anchor 各有边界。
+- 历史归档可检索不等于本轮必然召回；它按本轮 query 选少量片段，并有 Token/轮次数限制。
+- 模型节点目录省略不等于画布数据不存在；使用真实 ID、索引查询或节点查询读取未投影项。
+- 生成节点已创建、任务已提交、媒体已完成是三个不同事实，应分别看 nodeId、submitted/taskId 和最终任务状态。
