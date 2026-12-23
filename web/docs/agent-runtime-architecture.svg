@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1190" role="img" aria-labelledby="title desc">
+  <title id="title">网页内置 Agent 与 DeepSeek Harness 架构</title>
+  <desc id="desc">对比网页内置 Agent 与本地 DeepSeek Harness 的模型运行位置、工具调用传输，以及共享浏览器画布执行器和后端。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#526174"/></marker>
+    <marker id="arrow-blue" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#1677b8"/></marker>
+    <marker id="arrow-green" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#14804a"/></marker>
+    <style>
+      .bg{fill:#f5f7fa}.title{font:700 30px 'Segoe UI','Microsoft YaHei',sans-serif;fill:#162435}.sub{font:15px 'Segoe UI','Microsoft YaHei',sans-serif;fill:#536274}.lane{fill:#fff;stroke-width:2}.left{stroke:#1682bd}.right{stroke:#16804c}.box{fill:#fff;stroke:#c9d3df;stroke-width:1.4}.box-blue{fill:#eef8ff;stroke:#70b8df;stroke-width:1.5}.box-green{fill:#effaf3;stroke:#79bc91;stroke-width:1.5}.box-shared{fill:#f4f6f8;stroke:#9eacbb;stroke-width:1.5}.box-back{fill:#fff7ed;stroke:#e0a765;stroke-width:1.5}.h{font:700 18px 'Segoe UI','Microsoft YaHei',sans-serif;fill:#162435}.t{font:14px 'Segoe UI','Microsoft YaHei',sans-serif;fill:#2c3a4a}.s{font:12px 'Segoe UI','Microsoft YaHei',sans-serif;fill:#637184}.lane-title{font:700 20px 'Segoe UI','Microsoft YaHei',sans-serif}.line{fill:none;stroke:#526174;stroke-width:2;marker-end:url(#arrow)}.line-blue{fill:none;stroke:#1677b8;stroke-width:2.5;marker-end:url(#arrow-blue)}.line-green{fill:none;stroke:#14804a;stroke-width:2.5;marker-end:url(#arrow-green)}.dash{stroke-dasharray:7 6}
+    </style>
+  </defs>
+  <rect class="bg" width="1600" height="1190"/>
+  <text class="title" x="48" y="54">两条 Agent 运行链，共用一套画布执行面</text>
+  <text class="sub" x="48" y="82">关键区别：模型会话与控制循环的位置不同；工具最后回到浏览器读取/操作画布。</text>
+
+  <rect class="box-shared" x="420" y="108" width="760" height="90" rx="12"/>
+  <text class="h" x="800" y="143" text-anchor="middle">Infinite Canvas 网页 · CanvasAssistantPanel</text>
+  <text class="t" x="800" y="170" text-anchor="middle">用户消息 · 当前画布上下文 · 引用节点/附件 · 会话显示 · 审批与状态</text>
+
+  <rect class="lane left" x="42" y="228" width="738" height="636" rx="16"/>
+  <rect class="lane right" x="820" y="228" width="738" height="636" rx="16"/>
+  <text class="lane-title" x="70" y="265" fill="#126c9c">网页内置 Agent · mode=api/web</text>
+  <text class="lane-title" x="848" y="265" fill="#116b3f">DeepSeek Harness · mode=dsh</text>
+  <path class="line-blue" d="M610 198V216H410V280"/>
+  <path class="line-green" d="M990 198V216H1190V280"/>
+
+  <rect class="box-blue" x="82" y="286" width="658" height="92" rx="10"/>
+  <text class="h" x="110" y="316">1 · 浏览器 Agent 控制循环</text>
+  <text class="t" x="110" y="342">runCanvasAgent：意图分类、上下文/Skill 组装、预算、工具裁剪</text>
+  <text class="s" x="110" y="364">协议消息与步骤状态主要由网页会话维护</text>
+
+  <path class="line-blue" d="M411 378V399"/>
+  <rect class="box-blue" x="82" y="405" width="658" height="92" rx="10"/>
+  <text class="h" x="110" y="435">2 · requestCanvasAgentTurn</text>
+  <text class="t" x="110" y="461">Chat Completions / Responses / Gemini · 原生工具或 JSON 回退</text>
+  <text class="s" x="110" y="483">aiApiUrl 按渠道配置直连服务商或使用账号代理</text>
+
+  <path class="line-blue" d="M411 497V518"/>
+  <rect class="box" x="82" y="524" width="658" height="86" rx="10"/>
+  <text class="h" x="110" y="554">3 · 已配置的模型服务</text>
+  <text class="t" x="110" y="580">返回文字 / tool_calls → 网页 runtime 校验和调度</text>
+  <text class="s" x="110" y="598">工具回执追加到协议消息，再由网页发起下一轮</text>
+
+  <rect class="box-green" x="860" y="286" width="658" height="92" rx="10"/>
+  <text class="h" x="888" y="316">1 · 本地 Agent HTTP/RPC</text>
+  <text class="t" x="888" y="342">useLocalAgent → 127.0.0.1:3210 /rpc；页面注册画布和工具</text>
+  <text class="s" x="888" y="364">/events/poll 将本机 Agent 事件送回网页</text>
+
+  <path class="line-green" d="M1189 378V399"/>
+  <rect class="box-green" x="860" y="405" width="658" height="92" rx="10"/>
+  <text class="h" x="888" y="435">2 · 本机 Node：DeepSeekHarnessClient + SDK</text>
+  <text class="t" x="888" y="461">本机 Provider / 模型 / API Key；SDK 维护 thread 和 session.run</text>
+  <text class="s" x="888" y="483">不运行网页 runCanvasAgent / requestCanvasAgentTurn 循环</text>
+
+  <path class="line-green" d="M1189 497V518"/>
+  <rect class="box" x="860" y="524" width="658" height="86" rx="10"/>
+  <text class="h" x="888" y="554">3 · DeepSeek 或兼容模型服务</text>
+  <text class="t" x="888" y="580">SDK 处理模型会话；模型提出工具请求后交给 MCP</text>
+  <text class="s" x="888" y="598">上下文与工具协议由 Harness SDK/runtime 管理</text>
+
+  <path class="line-green" d="M1189 610V631"/>
+  <rect class="box-green" x="860" y="637" width="658" height="102" rx="10"/>
+  <text class="h" x="888" y="667">4 · MCP 子进程 → 本机 local-server</text>
+  <text class="t" x="888" y="693">stdio tools/list、tools/call → /tools、/tools/call</text>
+  <text class="s" x="888" y="716">local-server 暂存调用并排入对应画布 session 的事件队列</text>
+
+  <path class="line-green" d="M1189 739V760"/>
+  <rect class="box-green" x="860" y="766" width="658" height="74" rx="10"/>
+  <text class="h" x="888" y="796">5 · 页面轮询取工具事件</text>
+  <text class="t" x="888" y="820">浏览器执行后 POST /result；结果沿 MCP 返回 SDK</text>
+
+  <path class="line-blue" d="M411 610V893H520V920"/>
+  <path class="line-green" d="M1189 840V893H1080V920"/>
+
+  <rect class="box-shared" x="178" y="924" width="1244" height="105" rx="14"/>
+  <text class="h" x="800" y="957" text-anchor="middle">浏览器共享工具执行面</text>
+  <text class="t" x="800" y="984" text-anchor="middle">CANVAS_AGENT_TOOL_REGISTRY → dispatchCanvasAgentTool → executeCanvasTool → executeCanvasAgentAction / Skill provider</text>
+  <text class="s" x="800" y="1008" text-anchor="middle">两种模式共用工具语义与真实画布执行器；DSH 通过 HTTP 事件往返，网页模式在本进程内调度</text>
+
+  <path class="line" d="M800 1029V1054"/>
+  <rect class="box-back" x="178" y="1060" width="1244" height="88" rx="14"/>
+  <text class="h" x="800" y="1092" text-anchor="middle">下游业务服务</text>
+  <text class="t" x="800" y="1118" text-anchor="middle">Canvas state / Go API / MySQL · 媒体任务队列 → Bridge → ComfyUI 等服务</text>
+  <text class="s" x="800" y="1138" text-anchor="middle">任务提交、排队、完成和失败以工具/API 回执为准，不由模型最终文字单独判定</text>
+</svg>

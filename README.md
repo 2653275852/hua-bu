@@ -1,6 +1,6 @@
 # hua-bu
 
-当前基线源码上传仓库，基于 `2026.12.22.2` 整理。
+当前业务源码基于 `2026.12.22.2` 整理；`2026.12.23.2` 仅增加 Agent 运行架构文档，业务代码未改。
 
 ## 目录
 
@@ -17,6 +17,10 @@
 - WhisperX 共用 7204
 
 默认后续改动面向开发环境。正式环境不会随本仓库自动发布。
+
+## Agent 运行架构
+
+网页内置 Agent 和本机 DeepSeek Harness 不共用模型会话与控制循环，但共用画布工具定义和浏览器执行面。详见 [运行流程与代码入口](web/docs/agent-runtime-architecture.md) 和 [架构图](web/docs/agent-runtime-architecture.svg)。
 
 ## 说明
 
