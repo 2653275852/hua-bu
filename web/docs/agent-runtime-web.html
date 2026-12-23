@@ -80,6 +80,7 @@
     .step-tag { display: inline-block; margin-right: 7px; color: var(--muted); font-family: Consolas, monospace; font-size: 12px; }
     .code-path { display: block; margin: 10px 0; padding: 10px 12px; background: var(--code); border-left: 2px solid #9aa9b6; overflow-wrap: anywhere; }
     .code-path a { font-family: Consolas, "Cascadia Code", monospace; font-size: 13px; }
+    .example { margin: 10px 0 14px; padding: 13px 15px; overflow-x: auto; background: #edf1f4; border-left: 3px solid #788b9b; font: 12px/1.55 Consolas, "Cascadia Code", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
     .diagram { margin: 18px 0 0; padding: 12px; background: #fff; border: 1px solid var(--line); }
     .diagram img { display: block; width: 100%; height: auto; }
     figcaption { margin: 9px 3px 2px; color: var(--muted); font-size: 13px; }
@@ -407,6 +408,20 @@
             <p>成功返回包括 reply、state、协议消息、归档、context checkpoint 和 JSON fallback mode；面板将它们写回 session。模型无文字且用户请求动作但无工具调用时，runtime返回“当前接口没有返回可执行指令”的解释。达到步数或无进展停止时，不把工作进度伪装成完整成功。</p>
             <p>Abort 会标记停止，已创建节点和已提交任务保留；异常会把明确错误写到 assistant 消息。finally 收尾运行锁、AbortController 和未消费补充消息。每个执行阶段通过 onEvent 更新面板活动状态。</p>
           </div>
+          <div class="step blue">
+            <h3><span class="step-tag">2.8</span>完整实例：同一个循环的不同走向</h3>
+            <div class="table-wrap"><table>
+              <thead><tr><th>用户目标 / 模型返回</th><th>runtime 怎么做</th><th>本轮何时结束或继续</th></tr></thead>
+              <tbody>
+                <tr><td>“分析选中的角色设定。”模型只返回文字。</td><td>生成 node_inspection prompt；没有 action，就不调用 canvas handler。</td><td>保存最终文字和历史，结束本轮。</td></tr>
+                <tr><td>“读取该节点全文。”模型调用 <code>get_node</code>。</td><td>规范化参数和引用 ID；浏览器按 ID 读取；结果用原 call ID 写为 tool result。</td><td>下一 model turn 可引用刚读结果并回答，或提出下一工具。</td></tr>
+                <tr><td>模型请求缺少的 video 工具组。</td><td><code>load_canvas_agent_tools</code> 必须单独调用；只扩展 schema 并回成功结果。</td><td>同一 task 再问模型规划视频 action；此时扩展调用本身未创建/提交内容。</td></tr>
+                <tr><td>模型一次提出多个独立 generate action。</td><td>若全批都是独立媒体 action，executeActions 可并行；每个动作仍有单独校验和回执。</td><td>等批结果写回协议历史后，runtime 再问下一 turn。</td></tr>
+                <tr><td>一批先写剧本，再按新节点 ID 生成媒体。</td><td>混合批次顺序执行，后一个 handler 可以读前一个回执创建的真实节点。</td><td>结果都回注后再让模型确认剩余项/终答。</td></tr>
+                <tr><td>视频 action 格式正确，但模型组不在本轮或权限不足。</td><td>整批阻断或逐项返回拒绝/失败结果；不会凭 tool call 直接写画布。</td><td>回执可促使模型修正计划；无法安全恢复时给出明确失败。</td></tr>
+              </tbody>
+            </table></div>
+          </div>
           <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-runtime.ts">canvas-agent-runtime.ts</a> · <code>runCanvasAgent</code>、每步预检/解析/执行、<code>executeActions</code></span>
         </section>
 
@@ -473,6 +488,26 @@
             <p>Responses 原始 item history 需要随后续请求保留；Chat/Gemini 则分别按其 role/tool-call 语义序列化工具结果。因此统一 turn 是执行侧接口，不是对历史 wire format 做永久抹平。</p>
           </div>
 
+          <div class="step amber">
+            <h3><span class="step-tag">3.8</span>同一个“读取节点”调用，在三种协议里长什么样</h3>
+            <p>以下省略模型地址、认证头和不相关字段，只示意工具协议形状。工具参数假设为 <code>{"nodeId":"text-node-17"}</code>，回执为“节点标题：第 1 集剧本”。</p>
+            <div class="table-wrap"><table>
+              <thead><tr><th>协议</th><th>模型提出工具调用</th><th>浏览器结果怎样回到下一请求</th></tr></thead>
+              <tbody>
+                <tr><td>Chat Completions</td><td>response choice.message.tool_calls；function.arguments 是 JSON 字符串</td><td>assistant tool_calls message 后跟 role=tool、相同 tool_call_id、content 为回执 JSON</td></tr>
+                <tr><td>Responses</td><td>output 中 type=function_call；arguments 是字符串，关联 call_id</td><td>保留原 responseItems，下一 input 追加 type=function_call_output、同一 call_id、output 为回执</td></tr>
+                <tr><td>Gemini</td><td>candidate.content.parts 中的 functionCall(name,args)</td><td>history 加 model functionCall part；之后 user role 的 functionResponse(name,response) 携带工具结果对象</td></tr>
+              </tbody>
+            </table></div>
+            <p>举例的语义链一致：call 请求读取 node → 浏览器拿到真实 node → 返回文本/摘要/状态 → 模型继续回答，或提出下一工具。协议 envelope 不同；call ID 规则、历史保存方式、流式结束标记和 usage 字段也不完全相同。</p>
+            <p>适配器返回 <code>toolCalls[].arguments</code> 对象后，runtime 仍会调用 <code>normalizeCanvasAgentAction</code>、reference seeding 和本轮工具组存在性检查。若参数坏了或工具未装载，本批不会送给画布 executor。</p>
+          </div>
+
+          <div class="step green">
+            <h3><span class="step-tag">3.9</span>三类 JSON 形状不代表三种执行器</h3>
+            <p>native 模式把工具 schema 放进供应商原生 tools/function declarations；structured-json 模式改要求带 <code>actions</code> 的 JSON Schema；prompt-json 模式把工具描述放进系统提示，由 runtime 解析正文 JSON。三种模式最终都变成 <code>CanvasAgentAction</code> 并通过相同 runtime/dispatcher/handler，差别在模型如何表达调用。</p>
+            <p>例如 native 请求返回原生工具调用不兼容错误时，适配器下一次会尝试结构化 JSON；若 endpoint 明确不支持 JSON Schema 才降级为提示词 JSON。401/403、限流、5xx 或 schema 本身无效不能简单归为“工具不支持”；JSON parse 成功也仍需执行层验证。</p>
+          </div>
           <div class="callout red"><strong>统一格式不表示供应商语义完全相同。</strong><span>finish reason、工具 ID 关联、流式事件、usage 单位、reasoning 字段、错误结构和图片编码仍有差异。故障定位需要先看当前选中的 apiMode/channel protocol 和 response trace，再判断统一 turn 的 toolCalls/content；不能仅凭 UI 的“思考中”判断服务商已经接收请求。</span></div>
           <span class="code-path"><a href="../src/services/api/canvas-agent.ts">canvas-agent.ts</a> · <code>requestCanvasAgentTurn</code>、三个协议 adapter、参数解析、兼容错误判断</span>
         </section>
@@ -538,6 +573,25 @@
             </ul>
           </div>
 
+          <div class="step blue">
+            <h3><span class="step-tag">4.6</span>实例：删节点与提交视频是两种完全不同的回执</h3>
+            <h4>例 A：删除节点</h4>
+            <ol>
+              <li>模型提出 delete_node，传节点真实 ID。</li>
+              <li>runtime 检查本轮是否属于只读意图；panel 将引用绑定到现有节点。</li>
+              <li>API 模式向用户显示删除确认。取消后返回 <code>{ ok:false, code:"delete_cancelled" }</code>，不进入 canvas page 删除 handler；用户确认才继续。</li>
+              <li>确认后 handler 校验节点存在、编辑权限和当前画布，再更新 nodes/connections。工具结果回传模型，说明真实删除或具体失败。</li>
+            </ol>
+            <h4>例 B：生成一个引用现有图片的视频</h4>
+            <ol>
+              <li>模型传 <code>sourceNodeIds</code> 和提示词；handler 检查每个源 ID 存在、类型/内容满足生成要求。</li>
+              <li>刷新当前生成配置，验证工作流、对白/时长/音色等对应输入条件；验证失败则 <code>submitted:false</code>，回执含具体 stage/code。</li>
+              <li>验证通过后建立或更新视频节点和 source connections。若自动生成关闭，可能返回节点已保存但 <code>submitted:false</code>；这不是媒体生成成功。</li>
+              <li>若执行提交并得到 taskId，返回 <code>submitted:true</code> 和 status/taskId。节点可能仍 loading/queued；下一轮按已有 taskId 继续，不能把排队当成视频成片。</li>
+              <li>若 handler 异常且无法确认请求是否送达，回 <code>submitted:null</code>。下一步应查询原节点/任务，不立即再次生成。</li>
+            </ol>
+            <p>这两个例子都经过 action → handler → structured result → protocol feedback，但一个是需用户确认的画布变更，一个跨任务服务异步提交。它们不能用同一个“工具调用成功”状态概括。</p>
+          </div>
           <div class="callout amber"><strong>“执行成功”“已提交”“任务完成”是三个不同阶段。</strong><span>读工具的 ok 只说明返回读取结果；生成工具的 ok/submitted 表示 action 处理与提交状态；最终完成还要核对任务状态和媒体结果。报告时优先引用结构化回执，不用模型的概括文字反推未返回的状态。</span></div>
           <span class="code-path"><a href="../src/app/%28user%29/canvas/components/canvas-assistant-panel.tsx">canvas-assistant-panel.tsx</a> · <code>executeCanvasTool</code></span>
           <span class="code-path"><a href="../src/app/%28user%29/canvas/%5Bid%5D/canvas-client-page.tsx">canvas-client-page.tsx</a> · <code>executeCanvasAgentAction</code>、生成验证和节点处理</span>
@@ -571,6 +625,18 @@
             <li>只有真实结果返回到浏览器后，runtime 才将结果回注模型并允许其形成下一步说明。</li>
           </ol>
           <p>模型请求可能直连供应商，也可能经同源账号代理；媒体生成又可能请求不同的 Go API、workflow API 或 Bridge。因此“API/Web 模式”不是“所有网络流量都经过同一个 Go API 端点”。需按实际 channel 和 action 查 URL/调用轨迹。</p>
+
+          <h3>实例：顺着一条视频生成追踪“谁知道什么”</h3>
+          <div class="table-wrap"><table>
+            <thead><tr><th>时间点</th><th>在哪一层</th><th>可确认的状态</th><th>还不能确认什么</th></tr></thead>
+            <tbody>
+              <tr><td>1. 模型回复 tool_call</td><td>模型端点 → 浏览器协议 adapter</td><td>所选模型返回了 generate_video 调用和参数</td><td>画布未必改动，服务端还未必收到媒体请求</td></tr>
+              <tr><td>2. 浏览器验证并建 node draft</td><td>runtime → panel → canvas page</td><td>引用节点、权限、配置和领域规则通过/失败；可以拿到真实 nodeId</td><td>如果没有调用提交逻辑，不能说任务已入队</td></tr>
+              <tr><td>3. handler 发出任务请求</td><td>具体 image/video/workflow API path</td><td>HTTP response 若带 taskId 和 submitted 依据，可确认提交请求已受理</td><td>HTTP 受理通常还不代表任务成功或产物可用</td></tr>
+              <tr><td>4. 后台执行与回写</td><td>任务 queue/worker/Bridge/推理服务</td><td>task status、错误阶段、媒体 key/URL</td><td>模型自己无法从早前 tool_call 推知异步任务后来成功</td></tr>
+              <tr><td>5. 结果进入下一 turn</td><td>工具回执 → 浏览器 protocol history → 模型</td><td>runtime 和模型有这次查询/提交回执作为依据</td><td>助手措辞不能取代缺失的任务或媒体状态证据</td></tr>
+            </tbody>
+          </table></div>
 
           <h3>哪些证据不能互相替代</h3>
           <div class="boundary-list">
