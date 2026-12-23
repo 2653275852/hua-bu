@@ -131,6 +131,7 @@
           <li><a href="#summary">结论与范围</a></li>
           <li><a href="#overview">运行概览</a></li>
           <li><a href="#input">1. 输入与上下文</a></li>
+          <li><a href="agent-input-context.md">输入准备专题详解</a></li>
           <li><a href="#loop">2. 浏览器控制循环</a></li>
           <li><a href="#model">3. 模型协议请求</a></li>
           <li><a href="#tools">4. 工具执行与回执</a></li>
@@ -179,55 +180,226 @@
 
         <section id="input">
           <h2>1. 输入与上下文准备</h2>
-          <div class="step blue">
-            <h3><span class="step-tag">PANEL</span>CanvasAssistantPanel 建立本轮执行输入</h3>
-            <p>面板读取当前会话与模式，准备用户文本、已选模型/渠道配置、协议历史和 Agent 状态。页面同时提供当前画布上下文读取函数，因此模型后续需要节点详情时，读取目标仍由活动画布决定。</p>
-            <ul>
-              <li><strong>会话状态：</strong><code>protocolMessages</code>、Agent phase、历史归档、上下文检查点和连续任务进度。</li>
-              <li><strong>引用：</strong>来自消息绑定的节点、附件或图片。若模型允许看图，前端会把可用图片引用整理成模型可接收的数据。</li>
-              <li><strong>Skill：</strong>本轮显式选择的正文及其来源；后续 Skill 查询由工具分发器处理。</li>
-              <li><strong>渠道容量：</strong>API 模式按本轮实际选中的渠道读取上下文窗口，失败时使用明确标注的保守预算。</li>
-              <li><strong>请求分类：</strong>按阶段、用户文字和当前画布上下文识别意图，据此裁剪或扩展本轮工具组。</li>
-            </ul>
-            <p>这一步还决定运行分支：<code>mode === "api"</code> 时调用浏览器的 <code>runCanvasAgent</code>；本地 Harness 分支改由 <code>useLocalAgent</code> 发起 RPC，后续不进入网页模型循环。</p>
-            <span class="code-path"><a href="../src/app/%28user%29/canvas/components/canvas-assistant-panel.tsx">src/app/(user)/canvas/components/canvas-assistant-panel.tsx</a> · <code>CanvasAssistantPanel</code>、<code>executionInput</code>、<code>executeCanvasTool</code></span>
+          <p>面板并不是把聊天窗口内容和整张画布打包后直接交给模型。它先验证能否启动本轮，再建立会话输入；模型会话历史、实时画布状态、引用附件、Skill 和最终写入提示词的上下文投影各自有不同来源。</p>
+          <div class="callout amber">
+            <strong>先纠正两个容易混淆的职责</strong>
+            <span>请求分类和初始工具组由 <code>runCanvasAgent</code> 在执行过程中计算，面板向 runtime 提供用户文本、上下文回调和能力开关。面板还会在本轮开始时刷新配置、建立轨迹并读取模型容量，这些准备请求不等于主模型推理已经发生。</span>
           </div>
+
+          <div class="step blue">
+            <h3><span class="step-tag">1.1</span>CanvasAssistantPanel 入口与分支</h3>
+            <p>输入先进入 <code>submit</code>：文本 trim 后若为空则返回。已有任务运行时，同一活动会话的补充先排入 pending 队列，等 runtime 循环边界消费；不能为它另起一个并行模型循环。若没有任务运行，<code>submit</code> 将本次连续制作开关和解析后的 references 传给 <code>sendMessage</code>。</p>
+            <p><code>sendMessage</code> 检查运行锁、取消状态、续做状态以及本地 Agent 是否 ready，然后选择活动会话或创建新会话。新会话以 intake phase 和空协议历史开始。它建立 AbortController，在界面追加 user 消息和 assistant thinking 占位，再按模式选择网页 API runtime 或本地 Agent 分支。</p>
+            <p>运行中补充消息的接收态与决策态分开显示。未在本轮结束前消费的补充会提示用户重新发送；这条输入路径不保证主模型已经读取它。</p>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/components/canvas-assistant-panel.tsx">canvas-assistant-panel.tsx</a> · <code>submit</code>、<code>sendMessage</code>、<code>createSession</code></span>
+          </div>
+
+          <div class="step green">
+            <h3><span class="step-tag">1.2</span>会话状态分层</h3>
+            <p><code>session.messages</code> 是界面消息；<code>session.protocolMessages</code> 是模型协议历史；<code>session.agentState</code> 保存 phase、批准/引用节点和任务进度；<code>protocolArchive</code> 保存旧轮次归档或指针；<code>contextCheckpoint</code> 是滚动摘要线索。它们不互相替代。</p>
+            <p>面板把当前状态作为 <code>initialState</code> 和历史参数传入执行器。运行中的事件通过 <code>onEvent</code> 更新活动文字/工具轨迹；<code>onCheckpoint</code> 回写检查点；完成时回写协议历史、状态、归档和最终回答。用户看到的聊天气泡不是模型请求体的直接序列化。</p>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-runtime.ts">canvas-agent-runtime.ts</a> · <code>RunCanvasAgentInput</code> 类型和 <code>createCanvasAgentState</code></span>
+          </div>
+
+          <div class="step amber">
+            <h3><span class="step-tag">1.3</span>Skill 选择与正文校验</h3>
+            <p>API 模式沿用规则是：显式 override 优先；否则使用当前 composer 选择；当前没有选择时可以沿用会话上次的手选 Skill。DSH 不沿用旧选择。面板在需要时加载 Skill store，再按 ID、来源和 enabled 状态查找；选中的 Skill 已不可用就报错退出。</p>
+            <p>通过检查的正文作为 <code>activeSkillContents</code> 传入 runtime，并登记到页面 Skill library。模型之后使用 <code>list_skills</code>、<code>read_skill</code> 或受限的 <code>read_skill_file</code> 时，dispatcher 才触发按需读取。手选正文、自动创作方法开关和按需工具读取是三种不同机制。</p>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-harness-prompt.ts">canvas-agent-harness-prompt.ts</a> · <code>requestedCanvasAgentSkills</code></span>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-skill-library.ts">canvas-agent-skill-library.ts</a> · 账号可见性与附件路径校验</span>
+          </div>
+
+          <div class="step blue">
+            <h3><span class="step-tag">1.4</span>引用节点、图片和上传文档</h3>
+            <p>画布引用从当前节点与资源映射解析为带真实 nodeId 的引用。发送时排除 document 引用的 ID 会保留作目标绑定；完整引用记录进入 user message。引用标签只是显示名，之后节点操作要使用真实 ID。</p>
+            <p>文档附件保留为会话附件，不会在上传时创建画布节点。单次最多处理 4 个文件，每个文件最多 10 MiB，提取文本上限 1,000,000 字符。长文档在 user 请求中只放总长度与预览，之后按 document ID 分页读取。超过 12,000 字符的附件提供开头 1,200 字符预览；分页默认 4,000 字符、单次上限 12,000 字符。</p>
+            <p>图片只有在当前模型/渠道具备看图输入能力且形成有效 image payload 时才发送像素。关闭看图时仍可发送节点文字和 ID，但必须明确模型没有看到图片。协议历史持久化会去掉图片像素载荷，不应把历史中的图片引用误当成每轮都会重复附带像素。</p>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/utils/assistant-document.ts">assistant-document.ts</a> · 文件格式、大小和字符上限</span>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-runtime.ts">canvas-agent-runtime.ts</a> · <code>buildUserContent</code>、图片输入和 document 标注</span>
+          </div>
+
+          <div class="step green">
+            <h3><span class="step-tag">1.5</span>刷新模型配置并校验渠道</h3>
+            <p>API 模式在发送过程中重新读取公开设置；响应回来后检查 token、登录状态和用户身份没有改变。设置刷新失败会中止本轮，不静默沿用旧设置。面板随后验证已选文本模型仍在有效模型列表中，并将其与声明包含该模型的渠道匹配；不匹配时按代码规则回退到包含该模型的渠道或当前全局渠道配置。</p>
+            <p>本轮 requestConfig 将协议模式、流式输出、推理开关和模型/渠道写在一起。全局模型尚未配置或会话失效时，在主模型请求前返回错误。JSON 回退记忆以协议、渠道/地址和模型组成 key，切换模型后不会无条件沿用旧模式。</p>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/components/canvas-assistant-panel.tsx">canvas-assistant-panel.tsx</a> · <code>getEffectiveConfig</code>、<code>requestConfig</code> 构造</span>
+          </div>
+
+          <div class="step amber">
+            <h3><span class="step-tag">1.6</span>运行轨迹、容量查询与预算</h3>
+            <p>API 模式先建立本轮运行轨迹。接着读取所选模型上下文窗口：本地渠道查询其模型列表；账号渠道调用应用的 model-context-window API。容量与渠道 ID、端点和模型绑定，只用于本轮，不写回用户配置。</p>
+            <p>读取失败时页面明确警告并按 128,000 Token 运行。输出预留默认 32,768 Token，安全余量约为窗口 3%（限制在 2,048 到 8,192 之间）；输入预算是窗口扣除输出与安全余量后的值。运行时还会独立估算提示词、工具 schema、协议历史和用户输入，超过预算时先整理历史，仍不够则明确失败。</p>
+            <p>容量 API 返回成功只说明获得一个容量数字，不代表模型端点健康或本轮推理已经成功。初始运行记录建立失败、容量不足和登录状态变化也都可能在第一次主模型调用前结束。</p>
+            <span class="code-path"><a href="../src/services/api/canvas-agent-context-window.ts">canvas-agent-context-window.ts</a> · 查找模型上下文窗口</span>
+            <span class="code-path"><a href="../src/lib/canvas-agent-budget.ts">canvas-agent-budget.ts</a> · 容量绑定、预算公式和校验</span>
+          </div>
+
+          <div class="step blue">
+            <h3><span class="step-tag">1.7</span>实时画布上下文与模型投影</h3>
+            <p>面板传入的 <code>getContext(state)</code> 是函数，不是发送时固化的一份快照。画布页调用它时从当前 nodes、connections、selection 和有效生成配置引用读取值，连同项目 ID/标题、自动生成开关和 runtime state 交给 <code>buildCanvasAgentContext</code>。runtime 每轮可重新获取。</p>
+            <p>程序内上下文中，<code>progressNodes</code> 是用于代码校验/进度核对的完整轻量目录；它不全量发送给模型。上下文构建优先保留选中、批准、引用、制作索引及异常/运行中节点；制作索引和选中节点属于保护项，其他候选再受数量上限控制。普通节点内容摘要和 prompt 会裁剪。</p>
+            <p>序列化层再按 requestKind 做投影：conversation 通常最多 12 项，node_inspection 24 项，creation/continuation 通常 120 项；audit 初始不塞全量节点，改用分页读取。模型默认得到节点索引、短摘要、真实 ID 和状态，不是完整剧本、所有提示词或媒体 URL。完整正文依赖由 get_node 按需读取。</p>
+            <p>生成配置只按本轮工具能力携带相关子集，例如图像组对应图像模型和尺寸，视频组对应工作流和时长。连续项目进度还会通过任务检查点构造任务锚点；它与序列化的普通节点摘要用途不同。</p>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/%5Bid%5D/canvas-client-page.tsx">canvas-client-page.tsx</a> · <code>getCanvasAgentContext</code></span>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-context.ts">canvas-agent-context.ts</a> · <code>buildCanvasAgentContext</code>、<code>serializeCanvasAgentContext</code></span>
+          </div>
+
+          <div class="step green">
+            <h3><span class="step-tag">1.8</span>runtime 分类、工具裁剪并构造 executionInput</h3>
+            <p>请求分类并非面板一次性完成。runtime 用当前 phase、用户文字和 context 分类为 conversation、node_inspection、creation、continuation 或 audit，再组合基础读工具、对应业务组、Skill 发现、请求和符合条件的制作索引工具。每一步可根据新状态重新路由。</p>
+            <p>提示词构造器读取当前阶段、请求种类、context 投影、已选 Skill、检查点和自动方法开关。历史压缩、相关归档召回与 Token 预算检查位于调用模型前；随后才由协议适配器发送主模型请求。</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>executionInput 字段</th><th>输入准备阶段提供的内容</th></tr></thead>
+                <tbody>
+                  <tr><td>配置与起始状态</td><td>canvas/session ID、匹配后的 requestConfig、initialState</td></tr>
+                  <tr><td>消息和引用</td><td>协议历史、归档、checkpoint、用户文字、本轮 references</td></tr>
+                  <tr><td>运行策略</td><td>连续制作开关、自动创作方法开关、可匹配时的 JSON fallback mode</td></tr>
+                  <tr><td>实时读取/执行</td><td>getContext、executeAction、executeSkillAction、取消 signal</td></tr>
+                  <tr><td>会话协作</td><td>补充输入队列、events/checkpoint 回调、API 归档/搜索回调和 trace</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>API 分支最后调用浏览器 <code>runCanvasAgent(executionInput)</code>；非 API 分支将输入封装后调用本地 Agent runtime。因此分支判定发生在面板，但“API 模式内部请求分类与工具组计算”发生在 runtime。</p>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-request-routing.ts">canvas-agent-request-routing.ts</a> · 本地分类规则、工具组与 Schema 组合</span>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/components/canvas-assistant-panel.tsx">canvas-assistant-panel.tsx</a> · <code>executionInput</code>、run 分支与 callbacks</span>
+          </div>
+
+          <details>
+            <summary>查看哪些准备失败会发生在第一次主模型调用之前</summary>
+            <ul>
+              <li>会话运行锁、本地服务未连接：拒绝进入该运行分支。</li>
+              <li>手选 Skill 不可用或设置刷新失败：显示错误并退出。</li>
+              <li>登录身份变化或模型配置不完整：停止继续执行。</li>
+              <li>API 初始 running trace 保存失败：本轮错误退出；主模型未开始。</li>
+              <li>容量查询失败：显示保守预算警告，后续仍可能继续。</li>
+              <li>图片转换失败：保留原引用，不能由此保证上游会接受。</li>
+              <li>预算不合法、已取消：在首次调用前或后续循环中明确中止。</li>
+            </ul>
+            <p>因此准备阶段可能已有 settings、Skill、trace 或容量 HTTP 请求；“主模型还未调用”不等于“浏览器没有发过 HTTP 请求”。</p>
+          </details>
+
+          <p>更完整的字段定义、文档分页规则、上下文投影上限及分类细节见<a href="agent-input-context.md">输入与上下文准备专题详解</a>。</p>
         </section>
 
         <section id="loop">
           <h2>2. 浏览器控制循环</h2>
+          <p><code>runCanvasAgent</code> 是 API/Web 模式的 orchestration owner。它持有本轮临时协议数组和状态副本，负责“要给模型什么、何时调用、返回后做什么、什么时候结束”。协议适配器只产生一个模型 turn，不会自己递归调用工具。</p>
+          <div class="callout green"><strong>每个 step 对应一次模型决策回合，不等于一个工具调用。</strong><span>一次回复可能包含多个 tool call；有效工具结果回注后通常再占下一次 step。重新发起同一步的格式修正或预算恢复会调整 step 计数，因此网络尝试数、模型 turn 数、step 数和工具动作数不要混为一个指标。</span></div>
+
           <div class="step green">
-            <h3><span class="step-tag">RUNTIME</span>runCanvasAgent 维护每轮决策状态</h3>
-            <p>运行时先把本轮用户输入整理为协议消息，识别请求阶段和类型，按请求类别预算压缩历史；随后形成系统提示词和本轮工具集合，并进入有步骤上限的循环。</p>
-            <ol>
-              <li>调用模型适配器，拿到文本、工具调用或协议错误。</li>
-              <li>如果模型返回工具调用，解析名称与参数，做引用绑定、读写规则及运行时校验。</li>
-              <li>执行被允许的 Skill 或画布工具，把结构化结果追加到对话协议消息。</li>
-              <li>携带更新后的状态、历史和工具结果再次请求模型，直到模型回复、请求失败、达到步骤限制或收到停止信号。</li>
-            </ol>
-            <p>每轮循环可能继续压缩历史、写入归档、更新任务检查点或接收用户补充。它们属于浏览器 Agent 的控制策略，不是 Go API 代替模型作决定。</p>
-            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-runtime.ts">src/app/(user)/canvas/agent/canvas-agent-runtime.ts</a> · <code>runCanvasAgent</code>、<code>executeActions</code>、<code>protocolMessages</code></span>
+            <h3><span class="step-tag">2.1</span>进入循环时初始化的控制状态</h3>
+            <p>启动时复制 session 的 <code>agentState</code>、<code>protocolMessages</code>、归档和 checkpoint。根据请求是否属于连续整集制作，决定最大 step：普通请求上限 25；明确的连续制作按授权集数计算，最多 512；剧本捕获请求使用单独的连续上限规则。连续模式还单独设无进展阈值，避免仅凭模型窗口很大就无限循环。</p>
+            <p>当前 <code>toolMode</code> 从本轮有效的 JSON fallback 偏好或 <code>native</code> 开始。其他局部控制量会跟踪模型协议错误、是否期待动作、已扩展工具组、画布快照是否已省略、重复读取结果、待处理任务、成功写入和任务进度。</p>
           </div>
+
+          <div class="step blue">
+            <h3><span class="step-tag">2.2</span>每个 step 先消费补充，再获取实时画布状态</h3>
+            <ol>
+              <li>先检查 AbortSignal。连续制作仍有 pending media task 时，遵守任务轮询间隔。</li>
+              <li>在决策边界取走执行中补充，把文本和引用追加成新的 user protocol message。补充使旧任务焦点失效，并重置 phase 请求锚点、工具扩展记录及快照包含策略。</li>
+              <li>调用 <code>getContext(state)</code> 读取最新画布。连续制作会用实时目录校准 taskFocus 和 productionProgress。</li>
+              <li>如果工具执行器发现用户在当前批次中又补充输入，未执行的动作返回 <code>newer_user_input</code>；runtime先把该结果写入模型协议，再到下一边界读取新要求重新决策。</li>
+            </ol>
+            <p>这段时序避免模型拿旧画布快照连续计划大量变更。它不意味着全部 action 都以同一种方式串行：<code>executeActions</code> 和具体 handler 根据动作类型、依赖和状态执行与回执。</p>
+          </div>
+
+          <div class="step amber">
+            <h3><span class="step-tag">2.3</span>请求分类、方法路由和工具集合</h3>
+            <p>每次模型请求前按 phase、当前 userText 和 context 分类为 conversation、node_inspection、creation、continuation 或 audit。若 Agent phase 已在上轮工具中改变，分类路由使用“继续”，但任务目标仍保留在消息和生产任务锚点中。</p>
+            <p><code>canvasAgentInitialToolGroups</code> 先确定初始业务组，<code>canvasAgentToolsForRequest</code> 再合并固定读工具、Skill discovery、请求工具、合格时的附件读取和索引工具。已显式加载的工具组会叠加回来；方法路由负责挑选创作辅助方法，并共同影响系统提示词和 context projection。</p>
+            <p>需要的能力未初始加载时，模型可单独请求 <code>load_canvas_agent_tools</code>。本轮最多扩展两次；扩展调用本身不执行画布变更，runtime更新工具组后再次请求模型。请求分类未加载的动作被拒绝并回传 <code>tool_group_not_loaded</code>，不会假定任意模型输出就具有执行能力。</p>
+            <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-request-routing.ts">canvas-agent-request-routing.ts</a> · kind、capability groups、tool registry selection</span>
+          </div>
+
+          <div class="step green">
+            <h3><span class="step-tag">2.4</span>提示词、归档和请求预算装配</h3>
+            <p>runtime 合并阶段提示、用户目标、当前 context 投影、手选 Skill、checkpoint、自动方法和本轮可用能力。它按请求类别召回有限的相关历史归档；对话最多两轮，其他请求最多四轮，召回预算最多 3,500 Token 或输入预算的 8%。归档搜索失败会说明并继续使用当前输入和可用本地记录。</p>
+            <p>发送前估算系统提示、工具 schema、归档/协议历史与用户内容。一般先压缩旧轮次，必要时舍弃可选归档，再对当前轮做至多八轮整理；仍偏大时省略系统提示中的画布 snapshot。连续整集制作还有独立的 24,000 Token 当前批次历史整理阈值，不允许把百万级模型窗口当成累计保存所有工具回执的许可。</p>
+            <p>遇到上游明确的 context-limit 错误，会再次压缩并重试当前模型决策，最多八次恢复尝试；如果没有办法减少输入，原错误向外抛出。此恢复发生在 action 执行之前，因而不能拿它重放已成功的画布工具。</p>
+          </div>
+
+          <div class="step blue">
+            <h3><span class="step-tag">2.5</span>接收模型 turn、识别动作并做安全前置检查</h3>
+            <p>收到统一 turn 后记录估算输入、模型 usage 和输出，检查是否有更晚的 pending input。runtime解析 JSON fallback 内容，将 native tool call 或 JSON action 规范化；为可绑定的引用补充真实 ID，并检查 arguments 是合法 JSON 对象。</p>
+            <ul>
+              <li>工具 arguments 无效：整批不执行，回传具体格式错误，下一轮要求修正；连续无效会停止。</li>
+              <li>模型返回未加载工具：整批不执行，回传缺组信息并要求先扩展能力。</li>
+              <li>用户要求只读：写操作从可执行集合中剔除，并给出明确拒绝结果。</li>
+              <li>用户没有要求整理画布：arrange_nodes 会被拦截，不执行排列。</li>
+              <li>敏感业务约束：例如 H3 规则尚未装载、剧本 active 版本未获本轮确认或审核结论没有用户依据时，先阻断对应写入。</li>
+            </ul>
+            <p>因此 “模型发出 tool call” 只代表模型提出动作。经过解析、工具组存在性、只读/授权及领域状态检查后，才进入 handler。</p>
+          </div>
+
+          <div class="step amber">
+            <h3><span class="step-tag">2.6</span>执行回执如何重新进入模型协议</h3>
+            <p>纯文字终答没有 action 时，检查未完成媒体任务和连续制作自动续跑条件；满足时runtime追加内部 user continuation 指令，继续查原任务或完成剩余 work item。否则确定最终回复并返回。</p>
+            <p>有动作时调用共享 dispatcher。对 native tool_calls，每个结果以同一 call ID 写成 role=tool 消息；JSON fallback 把动作结果作为 user 消息写回。然后 checkpoint 状态/历史，下一 step 再取一次最新画布并请求模型。</p>
+            <p>连续模式每个工具结果可能即时观察任务、刷新生产进度并保存 checkpoint。普通结果则根据任务 ID/status 更新 agentState。生产回执可覆盖模型文字中的错误否认：例如代码记录到成功创建时，最终答复不能声称“没有创建节点”。</p>
+          </div>
+
+          <div class="step red">
+            <h3><span class="step-tag">2.7</span>结束、异常和状态提交</h3>
+            <p>成功返回包括 reply、state、协议消息、归档、context checkpoint 和 JSON fallback mode；面板将它们写回 session。模型无文字且用户请求动作但无工具调用时，runtime返回“当前接口没有返回可执行指令”的解释。达到步数或无进展停止时，不把工作进度伪装成完整成功。</p>
+            <p>Abort 会标记停止，已创建节点和已提交任务保留；异常会把明确错误写到 assistant 消息。finally 收尾运行锁、AbortController 和未消费补充消息。每个执行阶段通过 onEvent 更新面板活动状态。</p>
+          </div>
+          <span class="code-path"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-runtime.ts">canvas-agent-runtime.ts</a> · <code>runCanvasAgent</code>、每步预检/解析/执行、<code>executeActions</code></span>
         </section>
 
         <section id="model">
           <h2>3. 模型协议请求</h2>
+          <p>模型适配层边界是一次“组装请求 → 发给所选端点 → 解析成 CanvasAgentModelTurn”。它不发起循环、不执行画布工具、不把工具请求自动 POST 到 Go Agent 服务。执行层收到 turn 后由浏览器 runtime 决定是否执行。</p>
+          <div class="callout green"><strong>把三种协议统一到一个内部结果形状</strong><span>正文 <code>content</code>、可选 <code>reasoningContent</code>/<code>responseItems</code>、规范化的 <code>toolCalls</code>、参数/工具错误和可用 usage。之后控制循环不必按供应商协议分别执行画布操作。</span></div>
+
           <div class="step amber">
-            <h3><span class="step-tag">HTTP</span>requestCanvasAgentTurn 统一请求与解析</h3>
-            <p>适配层将当前配置、系统提示词、协议消息、工具 Schema、输出预算和取消信号转换为上游协议。它负责发送请求和解析响应，不负责执行模型给出的画布操作。</p>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>协议</th><th>请求形态</th><th>返回内容</th></tr></thead>
-                <tbody>
-                  <tr><td>Chat Completions</td><td><code>/chat/completions</code>，可带原生 function tools 或 JSON Schema</td><td>文本、reasoning、tool_calls 与 usage</td></tr>
-                  <tr><td>Responses</td><td><code>/responses</code>，将消息和工具转换成 Responses input/output items</td><td>文本片段、function call、结束状态与 usage</td></tr>
-                  <tr><td>Gemini</td><td><code>generateContent</code> / <code>streamGenerateContent</code> 或配置的代理</td><td>parts、functionCall、finish reason 与 usage metadata</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <p><code>aiApiUrl</code> 按渠道配置生成请求地址：渠道设置了账号代理时可走同源 <code>/huabu/api/v1/...</code>；本地或直连渠道则按配置访问模型服务。响应协议不同，但最终整理为网页 Agent 消费的统一 turn 结果。</p>
-            <span class="code-path"><a href="../src/services/api/canvas-agent.ts">src/services/api/canvas-agent.ts</a> · <code>requestCanvasAgentTurn</code>、<code>requestCompletion</code></span>
+            <h3><span class="step-tag">3.1</span>协议选择与请求前公共处理</h3>
+            <p><code>requestCanvasAgentTurn</code> 从输入配置固定本轮 textModel、textChannelId 和 output budget。选择顺序：<code>apiMode === responses</code> 走 Responses；否则 Gemini 配置走 Gemini；其他配置走 Chat Completions。</p>
+            <p>每个适配器在 fetch 前组合系统提示词、历史消息、本轮工具/JSON schema、输出上限、stream flag 和 AbortSignal，并执行一次本地 Token 预算断言。这里的预算断言失败会直接成为请求错误，不会发送上游请求。设置 reasoning 时，根据协议和 channel protocol 使用各自字段。</p>
+            <p>地址和认证头通过 <code>aiApiUrl</code>/<code>aiHeaders</code> 或 Gemini 对应函数生成。账号代理渠道走应用同源代理路由；本地/直连配置按 base URL 和协议构建端点。适配器负责把配置映射到请求，但运行记录中的 endpoint/channel/model 才能证实一次具体请求目标。</p>
+            <span class="code-path"><a href="../src/services/api/canvas-agent.ts">services/api/canvas-agent.ts</a> · <code>requestCanvasAgentTurn</code> → <code>requestCompletion</code></span>
           </div>
+
+          <div class="step blue">
+            <h3><span class="step-tag">3.2</span>Chat Completions：messages + function tool_calls</h3>
+            <p>请求体使用 <code>model</code>、<code>max_tokens</code>、system message 加协议消息。assistant function calls 序列化为 <code>tool_calls</code>，每个 tool result 对应原 <code>tool_call_id</code>；native tools 存在时设置 <code>tool_choice: auto</code>。流式选项可能附带 include_usage。</p>
+            <p>原生流式响应按 chunk 拼接文本和 reasoning，按 call index 合并工具名称、ID 和 JSON arguments；普通响应解析 choice.message。检查 HTTP/业务错误、缺少 message、length/content_filter 等未完成结束原因。然后将字符串 arguments JSON.parse 成对象；缺少函数名或 arguments 非 JSON 对象留成 toolError/argumentsError，runtime 会阻断该批。</p>
+            <p>只有部分模型协议保留 reasoning_content；不会因为任意供应商字段名相似就假定支持。usage 被标准化成 inputTokens/outputTokens/totalTokens，可缺省。</p>
+            <span class="code-path"><a href="../src/services/api/canvas-agent.ts">canvas-agent.ts</a> · <code>requestCompletion</code> 中 Chat body、stream 合并和 choice parsing</span>
+          </div>
+
+          <div class="step green">
+            <h3><span class="step-tag">3.3</span>Responses：input items、output items 与 call_id</h3>
+            <p>请求体使用 <code>instructions</code>、<code>input</code>、<code>max_output_tokens</code>、<code>store: false</code>；工具转成 Responses function definition。assistant 历史优先原样复用 <code>responseItems</code>，否则转换文本与 function_call；role=tool 转为 function_call_output，保留 call_id 关联。</p>
+            <p>流式模式收集 response.completed/incomplete/failed 的终态对象。普通与流式最后都检查 status 和 incomplete_details；queued、in_progress、failed、cancelled、incomplete 不能被当作正常完成。输出中的 function_call 会解析 arguments，原始 output items 也随统一 turn 保留，供后续请求正确续接 provider item history。</p>
+            <p>最终文本优先读取 output_text，缺少时从 message 的 output_text parts 拼接；usage 字段转换为公共结构。Responses 内容不是 Chat Completion 的 choices/message，因此转换函数处理两套历史形状。</p>
+            <span class="code-path"><a href="../src/services/api/canvas-agent.ts">canvas-agent.ts</a> · <code>requestResponsesCompletion</code>、<code>toResponsesInput</code></span>
+          </div>
+
+          <div class="step amber">
+            <h3><span class="step-tag">3.4</span>Gemini：contents/parts/functionCall</h3>
+            <p>user 消息转换为 <code>contents[].parts</code>；图片转成 Gemini inlineData。assistant tool calls 转为 model role 的 functionCall parts，tool results 转为 user role 的 functionResponse。系统提示词进入 systemInstruction。工具 Schema 使用 functionDeclarations，输出预算写到 generationConfig。</p>
+            <p>直连请求使用 Gemini action URL 和 Gemini header；检测到账号代理形态时走配置的代理 Chat URL 和代理认证头。两类路径的 payload/header 不完全相同。流式模式合并 candidates.parts，并检查是否有 terminal finishReason；普通模式直接解析 candidates。</p>
+            <p>SAFETY、MAX_TOKENS、malformed function call 等特定 finish reason 会作为不完整/拒绝响应报错；正常 parts 中的 text 合并为 content，functionCall 通过 args 形成标准 toolCalls。Gemini 通常按响应顺序生成内部调用 ID；它的 functionResponse 以函数名和结构化对象回传，不等同于 OpenAI 的 tool_call_id 消息格式。</p>
+            <span class="code-path"><a href="../src/services/api/canvas-agent.ts">canvas-agent.ts</a> · <code>requestGeminiCompletion</code>、<code>parseGeminiToolResponse</code></span>
+          </div>
+
+          <div class="step blue">
+            <h3><span class="step-tag">3.5</span>JSON fallback 与原生工具模式</h3>
+            <p><code>native</code> 模式把本轮工具 Schema 放到供应商原生工具字段，并要求模型用原生调用；若无法返回原生调用，模型可返回专用 sentinel。runtime 收到该 sentinel 后转为 <code>structured-json</code> 再请求，不执行 sentinel 本身。</p>
+            <p>structured-json 模式不带 native tools，而是将工具定义枚举进 <code>actions</code> JSON Schema，最多 12 个 action，并要求同时包含 reply。若端点明确不支持 response_format/json_schema 等结构化输出，适配器才回退 <code>prompt-json</code>：不带结构化 schema，把允许的工具名称/参数定义放入系统提示，runtime 再校验正文 JSON。</p>
+            <p>不是所有 HTTP 失败都允许格式降级。401/403、限流、5xx、参数 schema 本身无效等错误被排除在工具兼容回退外；图片输入不兼容会明确报错，也不会默默删掉图片后重试。解析后的 JSON action 和 native tool call 最终都进入同一套 runtime 前置校验与 dispatcher。</p>
+          </div>
+
+          <div class="step green">
+            <h3><span class="step-tag">3.6</span>重试、错误分类和 trace</h3>
+            <p>适配器最多循环 12 次，用于原生工具/结构化 JSON 格式转换和有限网络恢复。暂时网络错误或指定的 408/425/429/500/502/503/504 可按 1、3、7 秒退避，最多 3 次网络重试；AbortError 不进入重试。超限后返回带渠道标识和原始原因的连接错误。</p>
+            <p>格式回退改变 toolMode，是在请求未成功适配的情况下改变下一次模型请求格式；网络重试则重发尚未拿到模型响应的请求。两者都发生在 runtime 收到并执行动作之前。若响应已经回来且工具已经执行，runtime 后续调用模型属于下一次控制循环，不是 fetch 重试机制。</p>
+            <p>每个模型请求可创建独立调用 trace，记录协议、模型、phase/purpose、估算输入、工具定义与请求快照；收到结果后补 usage、response text 和 tool calls。单次调用 trace 写失败会警告并尽量继续主流程；外层 API 模式建立本轮 turn trace 是更早的独立前置步骤，不能与这里混淆。</p>
+          </div>
+
+          <div class="callout red"><strong>统一格式不表示供应商语义完全相同。</strong><span>finish reason、工具 ID 关联、流式事件、usage 单位、reasoning 字段、错误结构和图片编码仍有差异。故障定位需要先看当前选中的 apiMode/channel protocol 和 response trace，再判断统一 turn 的 toolCalls/content；不能仅凭 UI 的“思考中”判断服务商已经接收请求。</span></div>
+          <span class="code-path"><a href="../src/services/api/canvas-agent.ts">canvas-agent.ts</a> · <code>requestCanvasAgentTurn</code>、三个协议 adapter、参数解析、兼容错误判断</span>
         </section>
 
         <section id="tools">

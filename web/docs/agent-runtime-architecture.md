@@ -2,7 +2,7 @@
 
 基于源码快照 `2026.12.22.2` 核对。本文说明画布侧的网页内置 Agent（`api/web` 模式）与连接本地 DeepSeek Harness（`dsh` 模式）的启动、推理、工具调用和数据边界。
 
-网页模式的详细分步页面：[打开 HTML 技术页面](agent-runtime-web.html)。
+网页内置模式的详细分步说明：[打开 HTML 技术页面](agent-runtime-web.html)。HTML 的第 1—3 节分别展开输入准备、浏览器控制循环和协议适配；输入准备字段来源、时序、分页/预算边界与失败行为另见[专题说明](agent-input-context.md)。
 
 ## 结论
 
