@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="DeepSeek Harness 本机 SDK、MCP、中转服务与网页画布执行的详细运行说明。">
+  <title>DeepSeek Harness 运行架构 · 详细说明</title>
+  <style>
+    :root { color-scheme: light; --ink:#172431; --muted:#526170; --line:#d5dde5; --paper:#fff; --canvas:#f2f5f7; --green:#167344; --green-bg:#edf7f0; --blue:#146ca6; --blue-bg:#eaf5fb; --amber:#815600; --amber-bg:#fbf5e8; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--canvas); color:var(--ink); font:16px/1.65 "Segoe UI","Microsoft YaHei",sans-serif; }
+    a { color:#075f98; text-underline-offset:3px; }
+    a:focus-visible { outline:3px solid #e6a72e; outline-offset:3px; }
+    code { padding:.08em .32em; border-radius:3px; background:#f1f4f6; font: .94em Consolas,"Cascadia Code",monospace; overflow-wrap:anywhere; }
+    .shell { max-width:1380px; margin:auto; padding:26px 32px 60px; }
+    .topline { display:flex; justify-content:space-between; gap:14px; border-bottom:1px solid var(--line); padding-bottom:13px; color:var(--muted); font-size:13px; }
+    .layout { display:grid; grid-template-columns:250px minmax(0,1fr); gap:44px; align-items:start; }
+    nav { position:sticky; top:16px; padding-top:22px; }
+    nav h2 { margin:0 0 10px; color:var(--muted); font-size:13px; }
+    nav ol { margin:0; padding:0; list-style:none; border-left:2px solid var(--line); }
+    nav a { display:block; padding:6px 10px 6px 13px; color:#344555; text-decoration:none; font-size:13px; }
+    nav a:hover { background:var(--blue-bg); color:var(--blue); }
+    main { min-width:0; }
+    header { padding:34px 0 22px; border-bottom:1px solid var(--line); }
+    .eyebrow { margin:0 0 7px; color:var(--green); font-size:13px; font-weight:700; }
+    h1 { margin:0; font-size:32px; line-height:1.22; }
+    .lede { max-width:850px; margin:12px 0 0; color:#344555; font-size:17px; }
+    .meta { display:flex; flex-wrap:wrap; gap:8px 18px; margin-top:14px; color:var(--muted); font-size:13px; }
+    section { padding:27px 0; border-bottom:1px solid var(--line); scroll-margin-top:18px; }
+    h2 { margin:0 0 12px; font-size:21px; line-height:1.35; }
+    h3 { margin:18px 0 6px; font-size:16px; }
+    p { margin:7px 0; }
+    .outline { margin:10px 0 15px; padding:11px 14px; border-left:3px solid var(--line); background:var(--paper); color:#435362; }
+    .outline strong { color:var(--ink); }
+    .callout { margin:17px 0; padding:14px 17px; border-left:4px solid var(--green); background:var(--green-bg); }
+    .callout.amber { border-color:#bd851a; background:var(--amber-bg); }
+    .flow { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px; margin:17px 0; }
+    .flow div { min-width:0; padding:10px; background:var(--paper); border-top:3px solid var(--green); font-size:12px; line-height:1.4; }
+    .flow div:nth-child(odd) { border-color:var(--blue); }
+    .flow b { display:block; margin-bottom:4px; font-size:13px; }
+    .codebox { display:block; margin:8px 0; padding:9px 11px; border-left:2px solid #9aa9b6; background:#eef1f4; font:12px/1.55 Consolas,"Cascadia Code",monospace; overflow-wrap:anywhere; }
+    .example { margin:10px 0 14px; padding:12px 14px; overflow-x:auto; border-left:3px solid #788b9b; background:#edf1f4; font:12px/1.55 Consolas,"Cascadia Code",monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+    .section-no { display:inline-block; min-width:38px; margin-right:5px; color:var(--green); font:700 12px Consolas,monospace; }
+    footer { padding-top:18px; color:var(--muted); font-size:13px; }
+    @media(max-width:1000px) { .layout { grid-template-columns:1fr; gap:0; } nav { position:static; padding:14px 0; border-bottom:1px solid var(--line); } nav ol { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); } .flow { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+    @media(max-width:600px) { .shell { padding:14px 17px 40px; } .topline { flex-direction:column; gap:2px; } h1 { font-size:27px; } nav ol,.flow { grid-template-columns:1fr; } }
+    @media print { body { background:#fff; font-size:11pt; } .shell { max-width:none; padding:0; } .layout { display:block; } nav { display:none; } section { break-inside:avoid; } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="topline"><strong>Infinite Canvas · Harness 技术说明</strong><span>按源码基线 2026.12.22.2 整理 · 2026-12-23</span></div>
+    <div class="layout">
+      <nav aria-label="页面章节">
+        <h2>章节目录</h2>
+        <ol>
+          <li><a href="#scope">范围与结论</a></li>
+          <li><a href="#map">架构总览</a></li>
+          <li><a href="#connect">1. 连接建立</a></li>
+          <li><a href="#thread">2. Thread 生命周期</a></li>
+          <li><a href="#runtime">3. Harness runtime</a></li>
+          <li><a href="#sdk">4. SDK 与模型回合</a></li>
+          <li><a href="#mcp">5. MCP 注册和调用</a></li>
+          <li><a href="#relay">6. HTTP 中转</a></li>
+          <li><a href="#browser">7. 浏览器工具执行</a></li>
+          <li><a href="#return">8. 结果回传闭环</a></li>
+          <li><a href="#steer">9. 补充输入与 steer</a></li>
+          <li><a href="#lifecycle">10. 停止、断线和收尾</a></li>
+          <li><a href="#ownership">11. 状态归属和边界</a></li>
+          <li><a href="#debug">12. 代码索引与排错</a></li>
+        </ol>
+      </nav>
+
+      <main>
+        <header>
+          <p class="eyebrow">DEEPSEEK HARNESS · DSH MODE</p>
+          <h1>DeepSeek Harness 运行架构</h1>
+          <p class="lede">本文逐层说明 Harness 工具调用如何从本机 SDK 经 MCP 和 localhost Agent 转到网页，再由真实画布执行器返回结果，并用长篇制作、补充输入、超时和断线场景解释各状态的含义。</p>
+          <div class="meta"><span>模式：<code>dsh</code></span><span>范围：网页 + 本机 Agent + DeepSeek Agent SDK + MCP</span><span><a href="agent-runtime-architecture.md">网页内置模式与 DSH 总体对照</a></span></div>
+        </header>
+
+        <section id="scope">
+          <h2>范围与结论</h2>
+          <div class="callout"><strong>核心结论</strong><br>Harness SDK 在本机负责模型会话和决策循环；网页负责当前画布上下文、工具注册、审批及真实操作。模型工具请求经 MCP 子进程、本机 HTTP 服务和网页事件轮询到达浏览器，结果沿相反方向返回 SDK。</div>
+          <p>DSH 不是网页 <code>runCanvasAgent</code> 的另一种协议配置；两者共享网页工具定义/执行面，但模型循环分别由浏览器和 SDK 驱动。</p>
+        </section>
+
+        <section id="map">
+          <h2>架构总览</h2>
+          <div class="flow" aria-label="Harness 工具调用的主要跳点">
+            <div><b>Canvas 页面</b>注册工具、提供引用与 context</div>
+            <div><b>local-agent.ts</b>创建连接并轮询事件</div>
+            <div><b>local-server.mjs</b>鉴权、RPC、等待结果</div>
+            <div><b>DeepSeek SDK</b>维护 thread/session 与推理</div>
+            <div><b>MCP 子进程</b>列工具并转发工具调用</div>
+            <div><b>浏览器 handler</b>执行画布操作并返回回执</div>
+          </div>
+          <div class="outline"><strong>阅读重点：</strong>一条工具调用如何往返、控制循环在哪个进程、哪些步骤必须有当前网页连接，以及 thread、session、turn 和工具 requestId 分别由哪层维护。</div>
+        </section>
+
+        <section id="connect">
+          <h2><span class="section-no">01</span>连接建立：浏览器如何连接本机 Agent</h2>
+          <p>Harness 的连接不是浏览器直连 DeepSeek 模型。浏览器先在本机回环地址连接 Canvas Agent HTTP 服务，注册当前画布和工具定义；本机服务收到第一条 runtime RPC 后初始化 DeepSeek Harness。这个阶段只建立网页 ↔ 本机服务的控制/工具通道。</p>
+          <div class="callout"><strong>连接状态分三层看</strong><br>配对成功说明浏览器拿到本机服务凭据；poll 通道与 canvas 注册成功说明事件通道和画布身份已建立；<code>model/list</code> RPC 成功并且连接仍在线，Hook 才将状态设为 ready。前一层成功不能替后一层作证明。</div>
+
+          <h3>1. 地址和连接凭据从哪里来</h3>
+          <p>默认 endpoint 是 <code>http://127.0.0.1:3210</code>。Hook 也可读取已保存的 endpoint/token，兼容读取旧连接键。连接入口会先调用 endpoint normalizer：只接受 HTTP、主机名为 <code>127.0.0.1</code> 或 <code>localhost</code>、根路径且不包含 URL 用户名/密码、query 或 fragment 的 URL；远程 hostname 不能伪装成“本地 Agent”。</p>
+          <p>插件自动连接可把 <code>agentUrl</code> 和一次性 <code>agentToken</code> 放在页面 URL hash。Hook 读出后先用 <code>history.replaceState</code> 清掉这两项，再开始连接，避免留在地址栏和浏览历史。手动连接则先断开旧 client、清理旧 active run，再向 endpoint 的 <code>/pair</code> 发 POST。</p>
+          <p><code>/pair</code> 必须带浏览器 Origin，且该 Origin 必须已在本机 Agent 的允许来源列表。通过后返回本地 endpoint 和 token，并设置 <code>Cache-Control: no-store</code>。Hook 将配对结果写进 localStorage；存储失败时当前页面仍可继续使用内存中的连接。实际 token 不属于画布上下文，也不会作为模型 prompt 内容。</p>
+          <span class="codebox"><a href="../src/app/%28user%29/canvas/agent/use-local-agent.ts">use-local-agent.ts</a> · defaultConnection / connect / URL hash bootstrap</span>
+          <span class="codebox"><a href="../src/services/api/local-agent.ts">local-agent.ts</a> · normalizeLocalAgentEndpoint / pairLocalAgent</span>
+          <span class="codebox"><a href="../../agent/src/config.mjs">agent/src/config.mjs</a> · 端口、token、serviceId、allowed origins 设置读取</span>
+
+          <h3>2. 本机服务如何限制来源和请求</h3>
+          <p>本地 Express server 固定监听 <code>127.0.0.1</code>。中间件校验 Host 必须是当前监听地址；有 Origin 时先按 origin allowlist 检查，并返回受控 CORS 响应。除 <code>/config</code> 公共能力信息和单独受 origin 限制的 <code>/pair</code> 外，后续请求必须用 <code>x-canvas-agent-token</code> 通过 token 校验。/events SSE 兼容把 token 放 query，但当前浏览器客户端使用的是 JSON 长轮询端点并在 header 传 token。</p>
+          <p><code>GET /config</code> 仅回 endpoint、是否配置 token 和 runtime availability 元数据，不返回实际 token。前端可用 <code>readLocalAgentConfig</code> 检查服务可见性/能力；正常 Hook 配对路径随后通过 /pair 获取可用连接凭据。两个调用用途不同，不应将 config 的 hasToken 当成配对或 runtime ready 的结果。</p>
+          <span class="codebox"><a href="../../agent/src/local-server.mjs">agent/src/local-server.mjs</a> · Host/Origin/token middleware /config /pair</span>
+          <span class="codebox"><a href="../src/services/api/local-agent.ts">local-agent.ts</a> · readLocalAgentConfig</span>
+
+          <h3>3. clientId、poll 会话和 canvas 工具注册</h3>
+          <p>每次 <code>createLocalAgentClient</code> 新建一个随机 <code>clientId</code>、生命周期 AbortController 和本地 generation 计数（起点为 0）。在注册画布之前，先发一次 <code>/events/poll?wait=0</code> 做凭据/来源通道预检。local-server 按 clientId 建立 session 并记住 Origin；后续所有轮询复用该 session。</p>
+          <p>预检成功后，客户端 POST <code>/connect</code>，请求体中有 clientId、runtime、canvasId 和 tools。Hook 创建 tools 时使用 <code>canvasAgentToolDefinitionsForRuntime("dsh")</code>，将每项 function definition 转成 <code>{ name, description, inputSchema }</code>。因此 DSH 连接时注册 DSH runtime 的工具集合；该步骤只传 Schema，不执行任何画布 action，也不把画布所有数据上传给本机 Agent。</p>
+          <p>local-server 校验 clientId/canvasId/tools 类型，并防止已存在的 clientId 改绑到另一画布或另一个 Origin。然后将 canvasId、工具名称/描述/inputSchema 和可选 runtimeConfig 记在内存 session。该 session 还持有事件 queue、未完成 tool request 表和 DSH generation。服务回传 serviceId；网页用 serviceId 判断保存的 thread ID 是否仍属于同一个本机服务。</p>
+          <span class="codebox"><a href="../src/services/api/local-agent.ts">local-agent.ts</a> · createLocalAgentClient / clientId / zero-wait poll / /connect</span>
+          <span class="codebox"><a href="../src/app/%28user%29/canvas/agent/canvas-agent-tools.ts">canvas-agent-tools.ts</a> · canvasAgentToolDefinitionsForRuntime("dsh")</span>
+          <span class="codebox"><a href="../../agent/src/local-server.mjs">local-server.mjs</a> · /connect / session queue/maps / serviceId</span>
+
+          <h3>4. 从 HTTP 连接到 Harness ready</h3>
+          <p>canvas 注册成功之后，客户端才进入最多 15 秒一轮的 <code>/events/poll</code> 循环。long poll 返回 events 数组，客户端按 event 名派发 RPC、tool 或 tool-cancel 事件；这不是服务器主动 SSE 推流。单次 poll 返回空数组是正常的超时轮询结果，不表示连接已经断开。</p>
+          <p>与此同时 <code>ready</code> 回调通过 RPC 分页读取 <code>model/list</code>（每页最多 100 项）。local-server 的 <code>runRpc</code> 在 canvas 注册完成后创建 dsh runtime，并等待 runtime.ready。DeepSeekHarnessClient 的 initialize 会先解析上下文预算、创建 SDK Harness 并 await <code>harness.start()</code>，之后 model/list 才返回。页面只有在模型列表读取结束且 client.poll 仍在线时才设置 ready。</p>
+          <p>因此完整顺序是：token 配对 → poll 预检和 session 建立 → /connect 注册 canvas/tools → 首条 model/list RPC 触发 runtime 初始化 → SDK Harness start → 模型页读取完成 → Hook ready。/connect HTTP 200 本身不代表 SDK 已初始化或模型请求可用。</p>
+          <span class="codebox"><a href="../../agent/src/local-server.mjs">local-server.mjs</a> · /events/poll /rpc / runRpc runtime creation and ready wait</span>
+          <span class="codebox"><a href="../../agent/src/runtimes/deepseek-harness.mjs">deepseek-harness.mjs</a> · initialize / harness.start / model/list</span>
+          <span class="codebox"><a href="../src/app/%28user%29/canvas/agent/use-local-agent.ts">use-local-agent.ts</a> · ready / model/list pagination / status=ready</span>
+
+          <h3>5. generation 如何隔离旧连接事件</h3>
+          <p>local-server 对每个 canvas client 和 runtime 维护独立 generation，DSH RPC/事件都带 generation。Hook 收到 HTTP RPC response header 中较新的 generation 时推进本地计数，并把在途旧 RPC 视为已停止；event listener 只接受当前 runtime 和当前 generation。旧 generation 的迟到事件会被过滤，不会落到新的 active run。</p>
+          <p>client 关闭会请求 <code>/disconnect</code> 并 abort 长轮询；server 关闭该 client session。runtime 自身断开时 server 推送 disconnected 类 RPC event、推进 generation 并取消其 pending tool calls。Hook 的状态由 connecting/ready/error/idle 分别反映当前连接生命周期，不使用单一“已连上”布尔值描述全部层次。</p>
+          <div class="outline"><strong>本章边界：</strong>这里结束于本机 Harness 已 ready、网页工具和画布已注册。Thread 创建/恢复、turn 输入、MCP 子进程启动和第一次模型请求属于后续第 2—5 章。</div>
+          <span class="codebox"><a href="../src/services/api/local-agent.ts">local-agent.ts</a> · generation / syncGeneration / stale event filters / close</span>
+          <span class="codebox"><a href="../../agent/src/local-server.mjs">local-server.mjs</a> · per-runtime generation / disconnected / pending-tool cancellation</span>
+        </section>
+
+        <section id="thread">
+          <h2><span class="section-no">02</span>Thread 生命周期：start、resume 和会话绑定</h2>
+          <p>网页 Canvas Agent session ID、Harness threadId、本机 serviceId 是三种不同 ID。网页在存储 session 上记录 localAgentThreadId 和 localAgentServiceId；本机 Agent 切换后 serviceId 不同，Hook 会舍弃旧 threadId，不把一个服务的 thread 拿给另一个服务恢复。</p>
+          <p>新 session 或没有可恢复 threadId 时，Hook 调 <code>thread/start</code>；已有 thread 且 serviceId 相符时调 <code>thread/resume</code>。RPC 参数会带 developer instructions、cwd、workspace sandbox 和一个 MCP server 配置；local-server 等 runtime ready 后才发给 runtime。DeepSeekHarnessClient 给 start 建 UUID thread，resume 要求有效 ID 并标记会话从已保存 thread 恢复。</p>
+          <p>RPC 返回 thread ID 后，页面通过 onThread 回写 session。它只是 Harness 对话标识，不包含画布正文；当前画布仍从页面 context/工具读取。resume 时 SDK session 可恢复 Harness 对话状态，页面另行提供当前用户输入和当前画布上下文。</p>
+          <div class="example">new Canvas session / no service-compatible thread
+  → /rpc thread/start → DeepSeekHarnessClient creates threadId
+  → page saves { localAgentThreadId, localAgentServiceId }
+
+same saved Canvas session + same serviceId
+  → /rpc thread/resume(threadId) → reuse Harness thread/session
+
+serviceId changed after reconnect
+  → discard old threadId → start a new Harness thread</div>
+          <span class="codebox"><a href="../src/app/%28user%29/canvas/agent/use-local-agent.ts">use-local-agent.ts</a> · serviceId comparison / threadId choose / onThread callback</span>
+          <span class="codebox"><a href="../../agent/src/local-server.mjs">local-server.mjs</a> · thread/start and thread/resume RPC params</span>
+          <span class="codebox"><a href="../../agent/src/runtimes/deepseek-harness.mjs">deepseek-harness.mjs</a> · thread maps / request methods</span>
+          <span class="codebox">canvas-assistant-panel.tsx · localAgent.run 和 onThread</span>
+          <span class="codebox">agent/src/local-server.mjs · runRpc / thread dispatch</span>
+          <span class="codebox">agent/src/runtimes/deepseek-harness.mjs · thread/session maps</span>
+        </section>
+
+        <section id="runtime">
+          <h2><span class="section-no">03</span>Runtime 选择与本机配置</h2>
+          <p>页面连接创建时把 runtime 名称 <code>dsh</code> 和工具注册表送到 local-server。服务器用 runtime registry 建立 DeepSeekHarnessClient，并传入本机 Agent 启动入口、local server token、clientId、workspace、runtimeConfig 和事件 emit function。runtime 可以用本机配置里的 provider、模型、密钥和上下文预算初始化 SDK；这些配置属于 Agent 进程运行环境，不等于网页 API 模式所选的文本渠道。</p>
+          <p>SDK 初始化在首次 RPC/model-list 请求时等待。DeepSeekHarnessClient 先解析上下文预算，再创建 Harness 并等待 start 完成；model/list 仅在 runtime ready 后返回本机可用模型描述。预算无效、密钥/Provider 配置缺失、SDK 启动失败等会使 ready 失败，页面保持 error，不应把 canvas 注册成功说成模型已经可用。</p>
+          <div class="example">local-server runtime="dsh"
+  → createLocalAgentRuntime("dsh", options)
+  → DeepSeekHarnessClient.initialize()
+  → resolveBudget()
+  → createHarness(local config)
+  → await harness.start()
+  → model/list can return
+
+failure before harness.start completes
+  → ready RPC rejects → Hook status=error</div>
+          <span class="codebox"><a href="../../agent/src/runtime-registry.mjs">runtime-registry.mjs</a> · DSH runtime factory selection</span>
+          <span class="codebox"><a href="../../agent/src/config.mjs">config.mjs</a> · localhost port/token/origin settings (credential values omitted)</span>
+          <span class="codebox"><a href="../../agent/src/runtimes/deepseek-harness.mjs">deepseek-harness.mjs</a> · initialize / resolveBudget / harness.start</span>
+          <span class="codebox">agent/src/runtime-registry.mjs · createLocalAgentRuntime("dsh")</span>
+          <span class="codebox">agent/src/runtimes/deepseek-harness.mjs · constructor / initialize</span>
+        </section>
+
+        <section id="sdk">
+          <h2><span class="section-no">04</span>SDK 与模型回合：session.run 如何决策</h2>
+          <p>收到 <code>turn/start</code> 后，runtime 校验 thread 存在及同一 thread 没有并行 turn，产生 turnId；将 developer instructions/Harness rules 与本轮 user text/input 拼成 prompt，然后异步运行 <code>session.run(prompt, options)</code>。网页启动 RPC 很快拿到 turnId；之后 SDK 的文本 delta、item 和 turn 状态由事件通道陆续通知回来。</p>
+          <p>SDK 的 session.run 管自己的模型/tool round 循环：模型可先请求读取制作索引，再据工具回执请求读当前剧本，然后再提出 create/update/generate action；每次工具结果通过 MCP 返回 SDK，SDK 才继续决策。不是浏览器每收到一个 tool call 就再调自己的 requestCanvasAgentTurn。</p>
+          <p>Harness prompt 和当前画布 context 会随 turn 输入给 SDK；当前画布工具实际查询仍通过注册到网页的 MCP 工具完成。SDK thread/session 持有 Harness 对话状态；浏览器持有 Canvas session、当前页面状态和回执 UI。两边不共享成一份协议历史。</p>
+          <p>runTurn 转发 item started、agent message delta/completed、context budget status 和 turn completed。出现 context-limit 后 Harness 可按自己的预算/压缩策略调整；模型把工具标记泄漏成普通文字时，只在没有工具已执行的受限条件下纠正一次，避免副作用后整轮重放。最终响应空白、finishReason error 或仍是泄漏标记都会报失败。</p>
+          <div class="example">turn/start(threadId, prompt)
+  → SDK session.run(prompt)
+    → model reply: call get_node
+    → MCP tool result returned to SDK
+    → model reply: call create_text_node
+    → MCP tool result returned to SDK
+    → model finalResponse
+  → item/completed + turn/completed
+
+Note: SDK owns this round loop; browser consumes events/tools.</div>
+          <span class="codebox"><a href="../../agent/src/runtimes/deepseek-harness.mjs">deepseek-harness.mjs</a> · turn/start / runTurn / session.run / terminal events</span>
+          <span class="codebox">agent/src/runtimes/deepseek-harness.mjs · runTurn / session.run / item events</span>
+          <p>另设与网页模式的对照，说明 DSH 不调用网页的 <code>runCanvasAgent</code> / <code>requestCanvasAgentTurn</code>。</p>
+        </section>
+
+        <section id="mcp">
+          <h2><span class="section-no">05</span>MCP 工具注册与调用</h2>
+          <p>thread/start 或 resume 时，local-server 把 infinite-canvas MCP server command/args/env 配置放进 Harness runtime parameters。SDK 启动本机 <code>mcp-server.mjs</code> 子进程并通过 stdio MCP transport 通信。MCP 的 tools/list handler 再通过 localhost GET <code>/tools?clientId=...</code> 取此前由当前网页 /connect 注册的工具定义。</p>
+          <p>模型决定调用工具后，SDK 向 MCP client 发 tools/call。MCP server 把 name/arguments/clientId/source/generation POST 到本地 <code>/tools/call</code>；local-server 为它建立 requestId 和 pending promise，把 tool event 放进该 client 的网页 queue，等待浏览器 /result。这里要区分工具 Schema、MCP call、CanvasAgentAction 和 JavaScript handler：前三者逐层传递结构，最后一层才访问真实画布。</p>
+          <div class="example">SDK → MCP tools/call
+  { name: "get_node", arguments: { nodeId: "text-..." } }
+MCP → localhost /tools/call
+  { clientId, source: "dsh", generation, name, arguments }
+local-server → event queue
+  { requestId, name, arguments, source, generation }</div>
+          <span class="codebox">agent/src/mcp-server.mjs · tools/list / tools/call / announceTools</span>
+          <span class="codebox">web/src/app/(user)/canvas/agent/canvas-agent-tools.ts · registry / DSH tool definitions</span>
+        </section>
+
+        <section id="relay">
+          <h2><span class="section-no">06</span>HTTP 中转：请求等待、事件队列与关联 ID</h2>
+          <p>local-server 的 <code>callTool</code> 生成 requestId，把 promise 的 resolve/reject/cancel/timer 暂存在 <code>toolsPending</code>。它把 tool event 入队；浏览器每次 <code>/events/poll</code> 最长等待 15 秒，拿到队列项后逐项派发。poll 返回仅表示事件交给网页，不表示工具执行完成。</p>
+          <p>网页 action handler 执行完成后 POST <code>/result(requestId,result)</code>；local-server 查 pending map、清 timeout、删除 pending 并 resolve 原 promise。MCP 的 POST /tools/call 因为正在 await 该 promise，此时才获得 CallToolResult 并返回 SDK。未知/过期 requestId 会给 409 “工具请求已结束”。</p>
+          <div class="example">MCP POST /tools/call ────────┐
+                              ├─ local-server waits pending[requestId]
+web poll receives tool event ─┤
+web executes handler           │
+web POST /result(requestId) ───┘
+  → pending promise resolves
+  → MCP response returns to SDK</div>
+          <p>几个 ID 不同：clientId 定位一个页面/画布连接；generation 隔离一次 runtime 代次；threadId 表示 Harness 对话；turnId 表示一次执行轮；requestId 只关联一项悬而未决的工具调用。</p>
+          <span class="codebox">agent/src/local-server.mjs · callTool / emit / poll / /tools/call / /result</span>
+          <span class="codebox">web/src/services/api/local-agent.ts · polling / result / reply</span>
+        </section>
+
+        <section id="browser">
+          <h2><span class="section-no">07</span>浏览器工具执行：context、引用、审批和 handler</h2>
+          <p><code>useLocalAgent</code> 收到 DSH tool event 后放入 <code>toolQueue</code> 串行排队。pending active run 存有 threadId/turnId、当前 state、getContext/executeAction 回调和 Skill library。工具事件确认属于当前 source/runtime generation 后，action normalize 并经共享 dispatcher 到 Skill 或 Canvas handler。</p>
+          <p>例如 get_node 会从当前浏览器画布读取真实节点；create_text_node/update_node 由 canvas page 校验权限和节点后更新当前画布；generate_video 先检查来源节点、工作流和参数，再创建/更新节点并按配置决定是否提交任务。MCP 不直接拿数据库连接，也不会绕过网页 handler 写画布。</p>
+          <p>删除确认、SDK approval/requestUserInput 类事件由网页 UI 回应，并通过 /reply 回 SDK。画布读写工具必须有当前标签页连接，因为实时 context、授权提示和 handlers 都在页面；页面关闭/轮询断开时不能假设 MCP 工具仍能访问原画布对象。</p>
+          <span class="codebox">web/src/app/(user)/canvas/agent/use-local-agent.ts · tool listener / executeActions</span>
+          <span class="codebox">canvas-assistant-panel.tsx · executeCanvasTool / deletion approval</span>
+          <span class="codebox">canvas-client-page.tsx · executeCanvasAgentAction</span>
+        </section>
+
+        <section id="return">
+          <h2><span class="section-no">08</span>结果回传闭环：浏览器结果如何回到模型</h2>
+          <p>浏览器 handler 的结果通过 <code>/result(requestId,result)</code> 找回 local-server pending promise；promise resolve 后，MCP tools/call 才返回，SDK 才能把结果交给 <code>session.run</code> 的下一次决策。这不是把 UI activity 文本直接发回模型。</p>
+          <div class="example">model proposes generate_video
+  SDK → MCP → localhost /tools/call
+  local-server → poll event(requestId) → browser
+  browser validates input and executes canvas handler
+  handler result: { ok:true, submitted:true,
+                    nodeId:"video-...", taskId:"task-...",
+                    status:"queued" }
+  browser → /result(requestId, result)
+  local-server resolves promise
+  MCP returns CallToolResult → SDK resumes session.run</div>
+          <p>回执可以证明任务有提交依据，但 <code>queued</code> 不等于媒体生成成功。前置验证失败回具体 <code>stage/code</code> 和 <code>submitted:false</code>；送达状态未知回 <code>submitted:null</code>，应查原 node/taskId，不盲目重交。</p>
+          <p>requestId 超时/过期时，local-server 取消 pending promise 并通知网页 tool-cancel；MCP/SDK 看到工具失败。已经发生的画布副作用不会因失败自动回滚。</p>
+          <p>例如读取节点时，网页可能回 <code>{ok:true,node:{id:"text-17",...}}</code>，SDK 将结构化结果继续交给同一次 <code>session.run</code>，再决定调用下一个工具或输出解释。若 handler 返回业务失败，MCP 仍可正常传回一份描述失败的工具结果，模型应据此停止或调整；若 HTTP pending 超时，则 MCP 调用本身失败，二者不是同一种状态。</p>
+          <div class="example">正常业务回执：工具调用成功返回，但 payload 可含 ok:false
+  /result → pending.resolve(result)
+  → MCP CallToolResult(content: structured result)
+  → SDK 继续模型决策并解释具体 stage/code
+
+传输失败：
+  requestId 超时 / pending.cancel
+  → MCP tools/call 抛错
+  → session.run 收到工具调用失败
+  → turn 可能失败；不能据此认定 action 未产生副作用</div>
+          <span class="codebox"><a href="../../agent/src/local-server.mjs">local-server.mjs</a> · callTool pending / timeout / /result</span>
+          <span class="codebox"><a href="../../agent/src/mcp-server.mjs">mcp-server.mjs</a> · MCP CallToolResult 映射</span>
+          <span class="codebox"><a href="../src/app/(user)/canvas/agent/use-local-agent.ts">use-local-agent.ts</a> · handler 结果与取消事件</span>
+        </section>
+
+        <section id="steer">
+          <h2><span class="section-no">09</span>补充输入：turn/steer 与决策上下文</h2>
+          <p>DSH 运行中继续输入，不另并行启动独立 turn。网页 steering coordinator 把补充放入 pending queue，等 thread/turn ID 就绪后发 <code>turn/steer(threadId,turnId,inputId,input)</code>；旧 turn 已结束时可在同一 thread 开 follow-up turn。</p>
+          <p>本机 runtime 校验 inputId、正文长度和 thread/turn 归属，并等待 starting turn ready 后通过 Harness SDK 注入消息。同 inputId+同正文复用 promise；同 ID 不同正文报冲突。accepted 是 admission 回执；applied 表示消息进入 Harness session 决策上下文，两者不等义。</p>
+          <div class="example">“第30集已成功的视频不要重做，先推进31集。”
+page pending input/inputId
+  → RPC turn/steer(threadId, turnId, inputId)
+  → SDK accepted
+  → inbox spliced / user message applied
+  → page updates status and reference bindings
+  → next Harness decision sees the correction
+
+If turn completes first: turn_completed
+  → coordinator starts a follow-up turn on same thread</div>
+          <p>发送未确认时界面提示检查状态，不自动重发可能已送达的 input，避免重复要求诱发重复任务。停止、断线或 thread 不匹配会反馈具体状态。</p>
+          <p>长篇制作实例：用户在第 30 集工具执行期间补充“第30集若已提交不要重复，完成后继续31集”。网页先生成稳定的 <code>inputId</code> 并排队；拿到当前 turnId 后才 steer。Harness 接受输入仅说明可接收；applied 回执才说明进入运行中的决策队列。后续模型仍需结合实际 task/node 回执决定推进，不会因为这句话直接把第30集标成成功。</p>
+          <p>如果 turn 在 steer 到达前已完成，网页协调器根据完成竞态改为同 thread 的 follow-up turn；如果连接中断导致发送结果未确认，不能靠换 inputId 自动重发，因为原消息可能已经应用。用户应先看该 input 的 accepted/applied 状态及当前节点/任务状态。</p>
+          <span class="codebox">web/src/app/(user)/canvas/agent/use-local-agent.ts · pendingInputs / turn/steer</span>
+          <span class="codebox">agent/src/runtimes/deepseek-harness.mjs · turn steering and input receipts</span>
+        </section>
+
+        <section id="lifecycle">
+          <h2><span class="section-no">10</span>停止、断线、取消与最终收尾</h2>
+          <p>点击停止时 Hook abort active run 并请求 <code>bridge/stop</code>；runtime close 会停止 SDK session/turn。页面断开时另发 <code>/disconnect</code> 并 abort long-poll。local-server 对 runtime 推出 disconnected、推进 generation 并取消其 pending tool calls；迟到的旧 generation event 会被过滤。</p>
+          <div class="example">Stop / disconnect
+page abort + bridge/stop or /disconnect
+  → local-server closes dsh runtime
+  → generation advances; stale events ignored
+  → pending tool calls cancel/reject
+  → SDK turn interrupted or failed
+
+Already saved canvas changes and submitted tasks remain.</div>
+          <p>停止不会事务回滚已写入画布的节点，也不能证明已提交任务取消成功。若提交状态未知，应按原 node/taskId 查询；不可把整条用户请求自动重跑，因为之前的 action 可能已有副作用。long-poll 正常返回空 events 代表这段等待期间没有新事件，不是断线；应区分空队列和 transport error。</p>
+          <p>generation 是本机连接/runtime 代次，用于过滤迟到 RPC 和 tool event；它不是 threadId、turnId 或媒体任务版本。重连到 serviceId 不同的本机服务后，旧 threadId 不跨服务恢复。</p>
+          <p>如果只是 poll 请求返回空数组，连接仍可继续等待；如果 RPC 响应报告更高 generation，客户端先同步断开状态并忽略旧代次事件。服务进程重启会丢失内存中的 pending map，因此旧 requestId 不可恢复；重连后先检查画布节点与原 taskId，再决定是否补做。</p>
+          <span class="codebox"><a href="../../agent/src/local-server.mjs">local-server.mjs</a> · generation / cancel / runtime close</span>
+          <span class="codebox"><a href="../src/services/api/local-agent.ts">local-agent.ts</a> · AbortSignal / stale generation filtering</span>
+        </section>
+
+        <section id="ownership">
+          <h2><span class="section-no">11</span>状态归属、信任边界和非目标</h2>
+          <div class="table-wrap"><table>
+            <thead><tr><th>状态或资源</th><th>主要 owner</th><th>实例与证据</th></tr></thead>
+            <tbody>
+              <tr><td>Canvas session、气泡、引用</td><td>浏览器页面/store</td><td>保存的 serviceId/threadId 和界面状态；真实 nodes/connections 仍由 canvas page/store 提供</td></tr>
+              <tr><td>client queue、tools、toolsPending</td><td>local-server 进程内存</td><td>clientId + Origin session；requestId 关联悬空 MCP 工具请求；服务重启后不能依赖进程内 pending 表恢复</td></tr>
+              <tr><td>DeepSeek thread / SDK session / turn</td><td>本机 Harness runtime/SDK</td><td>threadId 是 Harness 对话 key，turnId 是一次执行；SDK 管模型上下文和工具往返</td></tr>
+              <tr><td>MCP subprocess</td><td>SDK 启动的本机 MCP 子进程</td><td>stdio MCP messages；经 localhost 取工具 schema/转发调用，不拥有画布数据</td></tr>
+              <tr><td>编辑权限、确认和真实画布 action</td><td>当前浏览器 tab + canvas handlers</td><td>当前页面状态、节点校验、确认 UI 和结构化 action result</td></tr>
+              <tr><td>DeepSeek 推理配置</td><td>本机 Agent 配置和 Harness provider</td><td>模型/Provider 凭据供本机 SDK 使用；不是网页 API 模式 ModelPicker 渠道</td></tr>
+              <tr><td>生成队列和媒体产物</td><td>按 action 调用的 API/workflow/Bridge/worker</td><td>提交回执/taskId、后续状态查询和媒体 metadata</td></tr>
+            </tbody>
+          </table></div>
+          <p>localhost Token/Origin 检查是浏览器至本机 Agent 的连接边界；SDK/MCP sandbox 是本机子进程权限边界；canvas page 用户编辑权限是应用业务边界。它们互不替代，SDK 能看到 MCP 工具不代表已取得全部业务写权限。</p>
+          <p>DeepSeek SDK 控制模型会话循环；local-server 转接 RPC、事件和 pending request；浏览器 handler 拥有实时画布操作入口；Go API/Bridge 仅按具体 action 参与持久化、生成或媒体服务。它们不是一个共享事务。</p>
+          <div class="example">Harness returns tool call
+≠ browser handler ran
+browser returns submitted:true + taskId
+≠ media finished
+later task status=success + usable media metadata
+→ evidence of completed output
+
+SDK finalResponse summarizes receipts;
+it cannot substitute for a missing task status.</div>
+          <p>明确 DSH 工具可见不等于服务健康、工具返回不等于任务完成、SDK 最终回答不替代任务回执。</p>
+        </section>
+
+        <section id="debug">
+          <h2><span class="section-no">12</span>代码索引与排错路径</h2>
+          <p>排错时按链路由外到内检查，记录 <code>clientId</code>、runtime、generation、threadId、turnId、requestId、节点 ID 和 taskId；不要只凭最终回答判定任务状态。</p>
+          <div class="table-wrap"><table>
+            <thead><tr><th>症状</th><th>检查顺序</th><th>判断依据</th></tr></thead>
+            <tbody>
+              <tr><td>页面显示本地未 ready</td><td>确认 local-server 进程及 /config；检查配对 token、Origin、/pair；再核 /connect 是否注册工具、poll 是否持续；最后调用 model/list 看 SDK 初始化</td><td>连接注册成功不代表 runtime ready；model/list ready 才说明 Harness 启动可用</td></tr>
+              <tr><td>thread/start 或 resume 失败</td><td>核对 runtime dsh、模型配置和 Harness 初始化错误；确认 threadId 是否属于当前 serviceId；看 SDK session 建立错误</td><td>区分本机 runtime 尚未启动、模型/Provider 初始化失败和旧服务的 threadId</td></tr>
+              <tr><td>SDK 有工具意图但网页没收到</td><td>看 MCP tools/list 是否包含当前注册工具；追 MCP tools/call 到 localhost /tools/call；核对 clientId/source/generation，再看 queue 与 /events/poll</td><td>模型文本提到工具不等于产生原生 tool call；MCP call 入队才有 requestId</td></tr>
+              <tr><td>网页 handler 做完但模型卡住</td><td>查 handler 输出；确认 /result 带回同一 requestId；查 toolsPending 是否已超时/取消；再看 MCP 响应及 SDK turn 事件</td><td>409 表示请求已结束或过期；迟到 result 不能恢复已取消的 promise</td></tr>
+              <tr><td>节点与任务状态不一致</td><td>以 nodeId/taskId 查询现存节点和原任务状态；核对提交阶段、错误码和 submitted 值；查看任务服务状态/媒体 metadata</td><td>submitted=false 未提交；null 状态未知先查原任务；true 只说明已有提交证据，不代表完成</td></tr>
+            </tbody>
+          </table></div>
+          <div class="example">示例：视频节点显示 queued，页面随后断线
+1. 保存 nodeId 和回执 taskId
+2. submitted=true → 查询这一个 taskId 的状态
+3. queued/running → 等待或继续查询，不重新提交
+4. success 且媒体 metadata 可用 → 才确认生成完成
+5. submitted=null → 先查节点/任务记录，不能创建第二个任务</div>
+          <span class="codebox"><a href="../src/app/(user)/canvas/agent/use-local-agent.ts">use-local-agent.ts</a> · page lifecycle / tool queue</span>
+          <span class="codebox"><a href="../src/services/api/local-agent.ts">local-agent.ts</a> · HTTP client / poll / result / generation</span>
+          <span class="codebox"><a href="../../agent/src/local-server.mjs">local-server.mjs</a> · routes / pending / generation</span>
+          <span class="codebox"><a href="../../agent/src/runtime-registry.mjs">runtime-registry.mjs</a> · runtime factory</span>
+          <span class="codebox"><a href="../../agent/src/runtimes/deepseek-harness.mjs">deepseek-harness.mjs</a> · SDK thread and turn</span>
+          <span class="codebox"><a href="../../agent/src/mcp-server.mjs">mcp-server.mjs</a> · MCP tools/list and call</span>
+        </section>
+
+        <footer>DeepSeek Harness 的输入、SDK 控制循环、MCP/网页工具往返、状态归属与排错流程按当前源码说明。此页记录源码架构，不代表本机模型、真实长篇任务或生成服务已完成端到端验收。</footer>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

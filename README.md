@@ -20,7 +20,7 @@
 
 ## Agent 运行架构
 
-网页内置 Agent 和本机 DeepSeek Harness 不共用模型会话与控制循环，但共用画布工具定义和浏览器执行面。详见 [网页模式详细流程](web/docs/agent-runtime-web.html)、[输入准备专题](web/docs/agent-input-context.md)、[完整运行流程与代码入口](web/docs/agent-runtime-architecture.md) 和 [架构图](web/docs/agent-runtime-architecture.svg)。
+网页内置 Agent 和本机 DeepSeek Harness 不共用模型会话与控制循环，但共用画布工具定义和浏览器执行面。详见 [网页模式详细流程](web/docs/agent-runtime-web.html)、[DeepSeek Harness 详解](web/docs/agent-runtime-harness.html)、[输入准备专题](web/docs/agent-input-context.md)、[完整运行流程与代码入口](web/docs/agent-runtime-architecture.md) 和 [架构图](web/docs/agent-runtime-architecture.svg)。
 
 ## 说明
 
