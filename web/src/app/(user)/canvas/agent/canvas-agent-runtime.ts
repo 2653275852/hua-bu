@@ -9,6 +9,7 @@ import {
 } from "@/services/api/canvas-agent";
 import type { CanvasAgentModelCallTrace } from "@/services/api/canvas-agent-traces";
 import { serializeCanvasAgentRequestSnapshot } from "@/services/api/canvas-agent-traces";
+import { workflowGuard, workflowPrompt } from "./scenes/workflow";
 import { canvasAgentBudget } from "@/lib/canvas-agent-budget";
 import { supportsModelImageInput } from "@/lib/model-image-input";
 import type { AiConfig } from "@/stores/use-config-store";
@@ -178,7 +179,8 @@ export async function runCanvasAgent(input: RunCanvasAgentInput): Promise<RunCan
         emitCheckpoint();
         return true;
     };
-    const activeSkillContents = input.activeSkillContents?.map((skill, index) => `【完整 Skill ${index + 1}：${skill.name}（${skill.source === "system" ? `系统 Skill ID：${skill.id}` : "用户 Skill"}）】\n${skill.content}`).join("\n\n");
+    const selectedSkillContents = input.activeSkillContents?.map((skill, index) => `【完整 Skill ${index + 1}：${skill.name}（${skill.source === "system" ? `系统 Skill ID：${skill.id}` : "用户 Skill"}）】\n${skill.content}`).join("\n\n");
+    const activeSkillContents = [state.workflow ? workflowPrompt(state.workflow) : "", selectedSkillContents].filter(Boolean).join("\n\n");
     const skillFileToolAvailable = Boolean(input.activeSkillContents?.some((skill) => skill.source === "system" && skill.hasFiles));
 
     const emitCheckpoint = () => {
@@ -548,6 +550,8 @@ export async function runCanvasAgent(input: RunCanvasAgentInput): Promise<RunCan
         input.onEvent?.({ status: "running", label: actions.length === 1 ? canvasAgentActionLabel(actions[0]) : "正在执行 " + actions.length + " 个画布操作" });
 
         const executeAuthorizedAction = async (action: CanvasAgentAction) => {
+            const denied = workflowGuard(state.workflow ? { ...state.workflow, continuous: state.workflow.continuous || input.continuousProductionRequest === true } : undefined, action.name);
+            if (denied) return { ok: false, code: "workflow_stage_required", message: denied, submitted: false };
             const lockedEpisodeSearch = continuousEpisodeProduction ? taskFocus.guardEpisodeNodeSearch(action) : undefined;
             if (lockedEpisodeSearch) return lockedEpisodeSearch;
             const invalidNodeId = continuousEpisodeProduction ? taskFocus.guardKnownNode(action) : undefined;

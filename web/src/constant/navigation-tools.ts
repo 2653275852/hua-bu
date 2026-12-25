@@ -2,9 +2,11 @@
  * 文件职责：实现Web 前端模块中的导航、工具职责。
  */
 
-import { BookOpen, ImagePlus, Images, Maximize2, Sparkles, Video } from "lucide-react";
+import { BookOpen, Film, ShoppingBag, ImagePlus, Images, Maximize2, Sparkles, Video } from "lucide-react";
 
 export const navigationTools = [
+    { slug: "drama", label: "短剧", icon: Film },
+    { slug: "marketing", label: "营销广告", icon: ShoppingBag },
     { slug: "", label: "创作首页", icon: Sparkles },
     {
         slug: "canvas",

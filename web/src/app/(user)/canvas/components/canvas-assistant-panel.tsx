@@ -30,6 +30,8 @@ import { useAgentSkillStore } from "@/stores/use-agent-skill-store";
 import { getEffectiveConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { useThemeStore } from "@/stores/use-theme-store";
+import { newWorkflow, type SceneId } from "../agent/scenes/workflow";
+import { CanvasSceneWorkflow } from "./canvas-scene-workflow";
 import { createCanvasAgentState, runCanvasAgent, supportsCanvasAgentImageInput } from "../agent/canvas-agent-runtime";
 import { bindCanvasAgentActionToReferences } from "../agent/canvas-agent-reference-guard";
 import { useLocalAgent } from "../agent/use-local-agent";
@@ -226,7 +228,7 @@ export function CanvasAssistantPanel({
     const [selectedSkills, setSelectedSkills] = useState<CanvasAgentSkillSelection[]>([]);
     const [removedReferenceIds, setRemovedReferenceIds] = useState<Set<string>>(new Set());
     const [pendingDelete, setPendingDelete] = useState<PendingDeleteConfirmation | null>(null);
-    const [initialSession] = useState(() => createSession(mode));
+    const [initialSession] = useState(() => createSession(mode, agentConfig.sceneId));
     const localAgentApproval = useCanvasAgentApproval({
         runtimeName: localRuntimeName,
         notify: (type, text) => type === "info" ? appMessage.info(text) : appMessage.warning(text),
@@ -350,7 +352,7 @@ export function CanvasAssistantPanel({
             commitSessions(sessionsRef.current, activeSession.id);
             return;
         }
-        const session = createSession(mode);
+        const session = createSession(mode, agentConfig.sceneId);
         commitSessions([session, ...sessionsRef.current], session.id);
     };
 
@@ -383,7 +385,7 @@ export function CanvasAssistantPanel({
         const next = sessionsRef.current.filter((session) => !removing.some((item) => item.id === session.id));
         let selected = next.find((session) => session.id === activeSessionIdRef.current) || next.find((session) => (session.provider || "api") === mode);
         if (!selected) {
-            selected = createSession(mode);
+            selected = createSession(mode, agentConfig.sceneId);
             next.unshift(selected);
         }
         commitSessions(next, selected.id);
@@ -572,7 +574,11 @@ export function CanvasAssistantPanel({
             appMessage.info(`请先连接本地 ${localRuntimeName} 服务`);
             return;
         }
-        const session = activeSession || createSession(mode);
+        const session = activeSession || createSession(mode, agentConfig.sceneId);
+        if (session.agentState.workflow && mode !== "api") {
+            appMessage.info("场景工作流目前请使用 API 模式，本地执行适配尚未开放");
+            return;
+        }
         const assistantId = nanoid();
         const controller = new AbortController();
         abortRef.current = controller;
@@ -1216,7 +1222,8 @@ export function CanvasAssistantPanel({
                     <input type="checkbox" checked={agentConfig.automaticCreativeMethods !== false} disabled={isRunning} onChange={(event) => onAgentConfigChange({ automaticCreativeMethods: event.target.checked })} />
                     自动创作辅助
                 </label> : null}
-                {view === "chat" ? (
+                {view === "chat" ? (<>
+                    {activeSession?.agentState.workflow && <CanvasSceneWorkflow flow={activeSession.agentState.workflow} busy={isRunning || continuationBusy} onChange={workflow => updateSession(activeSession.id, current => ({...current, agentState:{...current.agentState,workflow}}))}/>}
                     <CanvasAssistantComposer
                         prompt={prompt}
                         isRunning={isRunning}
@@ -1246,7 +1253,7 @@ export function CanvasAssistantPanel({
                         onOpenAssets={onOpenAssets}
                         onPasteImage={onPasteImage}
                     />
-                ) : null}
+                </>) : null}
                 <input ref={documentInputRef} type="file" accept={ASSISTANT_DOCUMENT_ACCEPT} multiple className="hidden" onChange={(event) => void uploadDocuments(event.currentTarget.files)} />
 
                 <Modal
@@ -1609,14 +1616,14 @@ function nodeToReference(node: CanvasNodeData, resource: CanvasResourceReference
     return content ? { id: node.id, type: node.type, title: node.title, label: resource.label, ...content } : null;
 }
 
-function createSession(provider: "api" | "codex" | "dsh"): CanvasAssistantSession {
+function createSession(provider: "api" | "codex" | "dsh", sceneId?: SceneId): CanvasAssistantSession {
     const now = new Date().toISOString();
     return {
         id: nanoid(),
         provider,
         title: "新对话",
         messages: [],
-        agentState: createCanvasAgentState(),
+        agentState: { ...createCanvasAgentState(), ...(sceneId ? { workflow: newWorkflow(sceneId, nanoid()) } : {}) },
         protocolMessages: [],
         createdAt: now,
         updatedAt: now,
