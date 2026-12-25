@@ -1,2 +1,2 @@
-import { redirect } from "next/navigation";
-export default function Page() { redirect("/huabu/studio"); }
+import { StudioEntry } from "./studio-entry";
+export default function Page() { return <StudioEntry />; }
