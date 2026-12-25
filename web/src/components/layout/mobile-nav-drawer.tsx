@@ -18,7 +18,7 @@ type MobileNavDrawerProps = {
 
 export function MobileNavDrawer({ open, activeToolSlug, onClose }: MobileNavDrawerProps) {
     return (
-        <Drawer title="创作工具" placement="left" size={300} open={open} onClose={onClose} className="md:hidden" styles={{ body: { padding: 16 } }}>
+        <Drawer title="创作工具" placement="left" size={300} open={open} onClose={onClose} styles={{ body: { padding: 16 } }}>
             <div className="space-y-1.5">
                 {navigationTools.map((tool) => {
                     const Icon = tool.icon;

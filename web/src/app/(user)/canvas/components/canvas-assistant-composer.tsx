@@ -3,7 +3,7 @@
 /** 组装画布 Agent 输入区、素材/Skill 入口、画布媒体参数和提交/停止操作。 */
 
 import { useMemo, type ReactNode } from "react";
-import { ArrowUp, Brain, FolderOpen, ImageIcon, Menu, Repeat2, Square, Upload, Video } from "lucide-react";
+import { ArrowUp, Brain, CirclePlus, FolderOpen, ImageIcon, Menu, Repeat2, Square, Upload, Video } from "lucide-react";
 import { Button, Dropdown, message } from "antd";
 
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -18,6 +18,8 @@ import { CanvasVideoSettingsPopover } from "./canvas-video-settings-popover";
 import { isAssistantDocumentFile } from "../utils/assistant-document";
 
 export type CanvasAssistantComposerProps = {
+    studio?: boolean;
+    submitting?: boolean;
     prompt: string;
     isRunning: boolean;
     continuousProduction: boolean;
@@ -46,6 +48,8 @@ export type CanvasAssistantComposerProps = {
 };
 
 export function CanvasAssistantComposer({
+    studio = false,
+    submitting = false,
     prompt,
     isRunning,
     continuousProduction,
@@ -106,7 +110,7 @@ export function CanvasAssistantComposer({
             const uri = event.dataTransfer.getData("text/uri-list") || event.dataTransfer.getData("text/plain");
             if (uri.trim().toLowerCase().startsWith("file:")) { event.preventDefault(); event.stopPropagation(); message.info("未获取到文件，请在弹窗中选择要读取的文档"); onOpenDocument?.(); }
         }}>
-            <div className="canvas-composer-shell rounded-[22px] border px-3 pb-3 pt-3" style={{ background: theme.toolbar.panel, borderColor: theme.node.stroke }}>
+            <div className="canvas-composer-shell rounded-[22px] border px-3 pb-3 pt-3" style={studio ? undefined : { background: theme.toolbar.panel, borderColor: theme.node.stroke }}>
                 <CanvasPromptChipInput
                     value={prompt}
                     references={promptReferences}
@@ -117,7 +121,7 @@ export function CanvasAssistantComposer({
                     onReferenceIdsChange={onReferenceIdsChange}
                     onPasteImage={onPasteImage}
                     onSubmit={submit}
-                    className="thin-scrollbar min-h-20 max-h-[220px] w-full px-1 py-0 text-sm leading-5"
+                    className={studio ? "thin-scrollbar w-full min-h-24 sm:min-h-32 max-h-[260px] px-1 py-0 text-base leading-6" : "thin-scrollbar min-h-20 max-h-[220px] w-full px-1 py-0 text-sm leading-5"}
                     style={{ color: theme.node.text }}
                     placeholder={placeholder ?? (isRunning ? "补充要求，Agent 会在下一轮决策前读取" : "描述创作目标，或让我继续操作画布")}
                     placeholderClassName="!left-1 !top-0"
@@ -135,7 +139,7 @@ export function CanvasAssistantComposer({
                                 onClick: ({ key }) => (key === "document" ? onOpenDocument?.() : key === "upload" ? onOpenUpload() : onOpenAssets()),
                             }}
                         >
-                            <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={{ color: theme.node.text }} icon={<Menu className="size-4" />} aria-label="添加素材" />
+                            <Button type="text" shape={studio ? "round" : "circle"} className={studio ? "!h-8 !px-2" : "!h-8 !w-8 !min-w-8"} style={{ color: theme.node.text }} icon={studio ? <CirclePlus className="size-4" /> : <Menu className="size-4" />} aria-label="添加素材">{studio && "素材"}</Button>
                         </Dropdown>
                         {onSkillSelect && onSkillRemove ? <CanvasAgentSkillPopover selectedSkills={selectedSkills} onSelect={onSkillSelect} onDeleteSelected={onSkillRemove} onUseExample={(example) => onPromptChange([prompt.trim(), example].filter(Boolean).join("\n\n"))} /> : null}
                         {modelControls}
@@ -194,7 +198,8 @@ export function CanvasAssistantComposer({
                             type="primary"
                             shape="circle"
                             className="!size-10 !min-w-10 !shadow-[0_8px_20px_color-mix(in_oklab,var(--primary)_24%,transparent)] transition-transform duration-150 active:!scale-[.94]"
-                            disabled={!prompt.trim()}
+                            loading={submitting}
+                            disabled={submitting || !prompt.trim()}
                             onClick={() => void submit()}
                             title={isRunning ? "发送补充要求" : "发送"}
                             aria-label={isRunning ? "发送补充要求" : "发送"}

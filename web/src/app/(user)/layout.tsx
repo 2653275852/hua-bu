@@ -8,6 +8,8 @@ import { useEffect, useLayoutEffect, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
 import { AppTopNav } from "@/components/layout/app-top-nav";
+import { StudioWorkspace } from "@/components/layout/studio-workspace";
+import "./studio.css";
 import { fetchUserConfig } from "@/services/api/user-config";
 import { useUserStore } from "@/stores/use-user-store";
 import { loginPageHref } from "@/lib/auth-navigation";
@@ -27,7 +29,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const isProtectedPage = protectedPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
     const projectId = pathname.match(/^\/canvas\/([^/]+)\/?$/)?.[1];
     const needsLibrary = pathname === "/canvas" || pathname.startsWith("/canvas/") || pathname === "/assets" || pathname.startsWith("/assets/") || pathname === "/asset-library" || pathname.startsWith("/asset-library/");
-    const needsAccountAssets = pathname.startsWith("/canvas/") || pathname === "/assets" || pathname.startsWith("/assets/") || pathname === "/asset-library" || pathname.startsWith("/asset-library/");
+    const needsAccountAssets = Boolean(projectId) || pathname === "/assets" || pathname.startsWith("/assets/") || pathname === "/asset-library" || pathname.startsWith("/asset-library/");
 
     useEffect(() => {
         if (!isReady || !isProtectedPage || sessionInvalid || (token && user && user.role !== "guest")) return;
@@ -54,9 +56,11 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     }, [isReady, needsAccountAssets, sessionInvalid, userId, token]);
 
     return (
-        <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+        <StudioWorkspace>
+        <div className={`flex h-dvh flex-col overflow-hidden bg-background text-foreground md:flex-row ${projectId ? "" : "studio-workspace"}`}>
             <AppTopNav />
-            <div className="min-h-0 flex-1 overflow-hidden">{isProtectedPage && (!isReady || !token || !user || user.role === "guest") ? null : children}</div>
+            <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{isProtectedPage && (!isReady || !token || !user || user.role === "guest") ? null : children}</div>
         </div>
+        </StudioWorkspace>
     );
 }

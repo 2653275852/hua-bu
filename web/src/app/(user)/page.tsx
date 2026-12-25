@@ -4,14 +4,16 @@
  * 文件职责：提供创作首页入口，将用户输入、素材和 Skill 一并交接给新画布 Agent 会话。
  */
 
-import { ArrowRight } from "lucide-react";
+import { ArrowUpRight, ChevronRight, CirclePlay, Film, ScrollText, ShoppingBag, UserRound } from "lucide-react";
+import Link from "next/link";
+import { ModelPicker } from "@/components/model-picker";
+import { RecentCanvases, StudioModeSwitch, useStudio } from "@/components/layout/studio-workspace";
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
-import { App, Button, Image, Tag } from "antd";
+import { App, Button, Image, Modal } from "antd";
 import { nanoid } from "nanoid";
 import { useRouter } from "next/navigation";
 
 import { fetchPrompts, type Prompt } from "@/services/api/prompts";
-import { cn } from "@/lib/utils";
 import { uploadAssetMediaFile } from "@/services/file-storage";
 import { uploadImage } from "@/services/image-storage";
 import { useEffectiveConfig } from "@/stores/use-config-store";
@@ -28,6 +30,18 @@ const HOME_BANNERS: HomeBanner[] = [
     { imageUrl: "/huabu/banners/canvas-agent.webp", videoUrl: "/huabu/banners/canvas-agent.webm", linkUrl: "", alt: "画布 Agent" },
     { imageUrl: "/huabu/banners/panorama.webp", videoUrl: "", linkUrl: "", alt: "全景视图" },
     { imageUrl: "/huabu/banners/3d-director-preview.webp", videoUrl: "", linkUrl: "", alt: "3D 导演台预览" },
+];
+
+const TASKS = [
+    { title: "拆解剧本", icon: ScrollText, draft: "请按场次拆解剧本，列出每场的地点、出场人物和冲突。剧本内容：" },
+    { title: "设计角色", icon: UserRound, draft: "帮我设计一个角色，给出外形、服饰和标志性动作。角色的身份是：" },
+    { title: "生成分镜", icon: Film, draft: "把这场戏拆成 6 个镜头，写清景别、动作和运镜。场景是：" },
+    { title: "商品短片", icon: ShoppingBag, draft: "为这件商品写一条 15 秒广告，先给我 2 个开场创意。商品是：" },
+];
+
+const STORIES = [
+    { title: "风过原野", category: "运镜设计", scene: "meadow", hint: "从一张全景图开始", draft: "请为清晨穿越原野的场景设计 4 个镜头，从贴近草叶到远处的城堡，给出每个镜头的运镜和时长。" },
+    { title: "日蚀之后", category: "故事创作", scene: "eclipse", hint: "从一句故事开始", draft: "写一段日蚀后的悬疑短片，主角在荒漠中收到一条来自明天的语音。先给出故事大纲。" },
 ];
 
 function toPendingAgentAsset(payload: InsertAssetPayload, label: string): PendingAgentAsset {
@@ -53,8 +67,11 @@ export default function IndexPage() {
     const hydrated = useCanvasStore((state) => state.hydrated);
     const projectListLoaded = useCanvasStore((state) => state.projectListLoaded);
     const [promptShowcase, setPromptShowcase] = useState<Prompt[]>([]);
-    const [previewIndex, setPreviewIndex] = useState(0);
-    const [previewOpen, setPreviewOpen] = useState(false);
+    const { mode, collapsed, signedIn } = useStudio();
+    const [preview, setPreview] = useState<Prompt | null>(null);
+    const [demoOpen, setDemoOpen] = useState(false);
+    const composerRef = useRef<HTMLDivElement>(null);
+    const draftPrefix = useRef("");
     const [prompt, setPrompt] = useState("");
     const [pendingAssets, setPendingAssets] = useState<PendingAgentAsset[]>([]);
     const [selectedSkills, setSelectedSkills] = useState<CanvasAgentSkillSelection[]>([]);
@@ -83,7 +100,7 @@ export default function IndexPage() {
             void fetchPrompts({ pageSize: 12 })
                 .then((data) => setPromptShowcase(data.items))
                 .catch((error) => message.error(error instanceof Error ? error.message : "获取提示词失败"));
-        }, { rootMargin: "0px 0px -240px 0px" });
+        }, { rootMargin: "0px 0px 80px 0px" });
         observer.observe(section);
         return () => observer.disconnect();
     }, [message]);
@@ -125,6 +142,10 @@ export default function IndexPage() {
             message.info("账号状态尚未就绪，请稍后再试");
             return;
         }
+        if (!token || !user || user.role === "guest") {
+            router.push("/login?redirect=/");
+            return;
+        }
         setSubmitting(true);
         try {
             let state = useCanvasStore.getState();
@@ -158,18 +179,48 @@ export default function IndexPage() {
         setSelectedSkills([...selectedSkills, skill]);
     };
 
+    const model = agentConfig.textModel && effectiveConfig.textModels.includes(agentConfig.textModel)
+        ? agentConfig.textModel : effectiveConfig.textModel || effectiveConfig.model;
+
+    const insertDraft = (draft: string) => {
+        const previous = draftPrefix.current;
+        draftPrefix.current = draft;
+        // Only replace an intact shortcut; never overwrite the user's notes or media labels.
+        setPrompt((current) => {
+            const notes = previous && current.startsWith(previous) ? current.slice(previous.length) : current;
+            return draft + (notes && !notes.startsWith("\n") ? "\n" : "") + notes;
+        });
+        requestAnimationFrame(() => {
+            const editor = composerRef.current?.querySelector<HTMLElement>('[role="textbox"]');
+            if (!editor) return;
+            editor.focus({ preventScroll: true });
+            window.getSelection()?.collapse(editor, editor.childNodes.length);
+            editor.scrollIntoView({ block: "nearest" });
+        });
+    };
+
     return (
-        <main className="app-workspace-bg relative h-full overflow-x-hidden overflow-y-auto text-foreground">
-            <section className="relative mx-auto min-h-[calc(100vh-4rem)] max-w-[1440px] px-4 sm:px-6 lg:px-8">
-                <section className="relative flex min-h-[calc(100svh-4rem)] flex-col items-center justify-center py-8 sm:py-10 lg:py-12">
-                    <div className="mb-6 max-w-3xl text-center sm:mb-7">
-                        <p className="mb-3 text-xs font-semibold uppercase tracking-[0.22em] text-primary">AI Creative Workspace</p>
-                        <h1 className="whitespace-nowrap text-[clamp(1rem,3vw,2.6rem)] font-semibold leading-[1.08] tracking-[-0.035em] text-foreground">从一个想法，推进到可交付作品</h1>
-                        <p className="mx-auto mt-4 max-w-2xl text-pretty text-sm leading-6 text-muted-foreground sm:text-base sm:leading-7">在同一个画布里组织剧本、素材、镜头和生成任务，让创作 Agent 直接理解上下文并继续工作。</p>
-                    </div>
-                    <div className="mt-7 w-full max-w-[860px] sm:mt-8">
+        <main className="studio-home h-full overflow-y-auto overflow-x-hidden" data-mode={mode} data-collapsed={collapsed}>
+            <div className="studio-content">
+                <div className="studio-options">
+                    <button type="button" onClick={() => setDemoOpen(true)}><CirclePlay />功能演示</button>
+                    {signedIn && <StudioModeSwitch />}
+                </div>
+                <section className="studio-mast">
+                    <h1>从一个想法，推进到可交付作品</h1>
+                    <div ref={composerRef}>
                         <CanvasAssistantComposer
+                            studio
+                            submitting={submitting}
                             prompt={prompt}
+                            modelControls={<ModelPicker
+                                config={effectiveConfig}
+                                value={model}
+                                channelId={agentConfig.textModel === model && agentConfig.textChannelId || effectiveConfig.textChannelId}
+                                capability="text"
+                                className="!h-8 !min-w-0 !max-w-[10rem] !rounded-full [&>span]:min-w-0 [&>span]:truncate"
+                                onChange={(textModel, textChannelId) => setAgentConfig((current) => ({ ...current, textModel, textChannelId }))}
+                            />}
                             isRunning={false}
                             continuousProduction={false}
                             onContinuousProductionChange={() => {}}
@@ -189,60 +240,60 @@ export default function IndexPage() {
                             onPasteImage={(file) => void uploadFile(file)}
                         />
                     </div>
-                    <div className="mt-6 w-screen sm:mt-8">
-                        <HomeBannerCarousel banners={HOME_BANNERS} />
+                    <div className="studio-tasks">
+                        {TASKS.map(({ title, icon: Icon, draft }) => (
+                            <button type="button" key={title} onClick={() => insertDraft(draft)}><Icon />{title}</button>
+                        ))}
                     </div>
                     <input ref={uploadInputRef} hidden type="file" accept="image/*,video/*,audio/*" onChange={onUploadInputChange} />
                 </section>
-
-                <section ref={showcaseRef} className="relative mx-auto mb-24 max-w-6xl border-t border-border/70 pt-12 sm:pt-16">
-                    <div className="mb-8 grid gap-4 md:grid-cols-[1fr_auto_1fr] md:items-start">
-                        <div />
-                        <div className="max-w-2xl text-center">
-                            <div className="flex flex-wrap items-center justify-center gap-3">
-                                <h2 className="text-3xl font-semibold tracking-[-0.025em] text-foreground sm:text-4xl">沉淀每一次好结果</h2>
-                                <Button type="primary" size="middle" href="/huabu/prompts/" className="!-translate-y-1 !rounded-xl">
-                                    提示词仓库
-                                </Button>
-                            </div>
-                            <p className="mt-3 text-base leading-7 text-muted-foreground">收藏稳定出图的提示词、参考风格和结果图片，让下一次创作从已有经验开始。</p>
-                        </div>
-                        <Button type="link" href="/huabu/prompts/" className="justify-self-center md:justify-self-end" icon={<ArrowRight className="size-4" />} iconPlacement="end">
-                            提示词库
-                        </Button>
+                <RecentCanvases />
+                <section className="studio-gallery">
+                    <div className="studio-section-title">
+                        <h2>创作灵感</h2>
+                        <Link prefetch={false} href="/prompts">更多案例 <ChevronRight /></Link>
                     </div>
-                    <div className="grid auto-rows-[210px] gap-4 sm:grid-cols-2 md:grid-cols-4">
-                        {promptShowcase.map((item, index) => (
-                            <button
-                                key={item.id}
-                                type="button"
-                                onClick={() => {
-                                    setPreviewIndex(index);
-                                    setPreviewOpen(true);
-                                }}
-                                className={cn(
-                                    "group interactive-lift relative cursor-pointer overflow-hidden rounded-2xl border border-border/70 bg-muted text-left shadow-[0_1px_2px_rgb(30_41_59/.04),0_8px_24px_rgb(30_41_59/.06)] hover:border-primary/25 hover:shadow-[0_2px_5px_rgb(30_41_59/.06),0_18px_44px_rgb(67_56_202/.12)]",
-                                    index === 0 && "md:col-span-2 md:row-span-2",
-                                    index === 3 && "md:col-span-2",
-                                )}
-                            >
-                                <img src={item.coverUrl} alt={item.title} loading="lazy" decoding="async" className="h-full w-full object-cover transition-transform duration-500 [transition-timing-function:var(--motion-ease-premium)] group-hover:scale-[1.035]" />
-                                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 via-black/35 to-transparent p-4 text-white">
-                                    <div className="mb-2 flex flex-wrap gap-1.5">
-                                        {item.tags.slice(0, 2).map((tag) => (
-                                            <Tag key={tag} variant="filled" className="m-0 bg-white/15 text-[11px] text-white backdrop-blur">
-                                                {tag}
-                                            </Tag>
-                                        ))}
-                                    </div>
-                                    <h3 className="text-sm font-semibold">{item.title}</h3>
-                                    <p className="mt-1 line-clamp-2 text-xs leading-5 text-white/75">{item.prompt}</p>
-                                </div>
+                    <div className="studio-posters">
+                        {STORIES.map(({ title, category, scene, hint, draft }) => (
+                            <button type="button" className={scene} key={scene} onClick={() => insertDraft(draft)}>
+                                <span>{category}</span>
+                                <strong>{title}</strong>
+                                <small>{hint} <ArrowUpRight /></small>
                             </button>
                         ))}
                     </div>
                 </section>
-            </section>
+                <section ref={showcaseRef} className="studio-examples">
+                    {promptShowcase.length > 0 && <div className="studio-section-title">
+                        <h2>精选提示词</h2>
+                        <Link prefetch={false} href="/prompts">提示词库 <ChevronRight /></Link>
+                    </div>}
+                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+                        {promptShowcase.map((item) => (
+                            <button key={item.id} type="button" onClick={() => setPreview(item)}
+                                className="group relative aspect-[5/4] cursor-pointer overflow-hidden rounded-2xl bg-muted text-left">
+                                <img src={item.coverUrl} alt="" loading="lazy" decoding="async" className="size-full object-cover motion-safe:transition-transform motion-safe:duration-300 group-hover:scale-[1.035]" />
+                                <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/85 to-transparent px-4 pt-10 pb-4 text-sm font-medium text-white">{item.title}</span>
+                            </button>
+                        ))}
+                    </div>
+                </section>
+            </div>
+            <Modal title="功能演示" open={demoOpen} centered width="100%" footer={null} destroyOnHidden onCancel={() => setDemoOpen(false)}
+                styles={{ body: { overflow: "hidden", paddingBlock: 16 } }}>
+                <div className="flex flex-col items-center"><HomeBannerCarousel banners={HOME_BANNERS} /></div>
+            </Modal>
+            <Modal open={Boolean(preview)} title={preview?.title} centered destroyOnHidden onCancel={() => setPreview(null)}
+                focusable={{ focusTriggerAfterClose: false }}
+                footer={<Button type="primary" disabled={!preview?.prompt} onClick={() => {
+                    if (preview?.prompt) insertDraft(preview.prompt);
+                    setPreview(null);
+                }}>使用提示词</Button>}>
+                {preview && <>
+                    <div className="flex justify-center"><Image src={preview.coverUrl} alt={preview.title} className="!max-h-[42vh] object-contain" /></div>
+                    <p className="mt-4 max-h-[22vh] overflow-auto whitespace-pre-wrap break-words">{preview.prompt}</p>
+                </>}
+            </Modal>
             <AssetPickerModal
                 open={assetPickerOpen}
                 defaultTab="my-assets"
@@ -251,18 +302,6 @@ export default function IndexPage() {
                     setAssetPickerOpen(false);
                 }}
                 onClose={() => setAssetPickerOpen(false)}
-            />
-            <Image.PreviewGroup
-                items={promptShowcase.map((item) => ({
-                    src: item.coverUrl,
-                    alt: item.title,
-                }))}
-                preview={{
-                    open: previewOpen,
-                    current: previewIndex,
-                    onOpenChange: setPreviewOpen,
-                    onChange: setPreviewIndex,
-                }}
             />
         </main>
     );
