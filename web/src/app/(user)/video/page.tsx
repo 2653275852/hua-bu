@@ -295,9 +295,19 @@ export default function VideoPage() {
         const timer = window.setInterval(() => {
             pollPendingLogsOnce(logsRef.current, context);
         }, VIDEO_POLL_INTERVAL_MS);
+        let reconciling = false;
+        const reconcile = () => {
+            if (reconciling || controller.signal.aborted) return;
+            reconciling = true;
+            void syncBackendVideoTasks().finally(() => { reconciling = false; });
+        };
+        const reconciliationTimer = window.setInterval(reconcile, 30000);
+        window.addEventListener("focus", reconcile);
         return () => {
             controller.abort();
             window.clearInterval(timer);
+            window.clearInterval(reconciliationTimer);
+            window.removeEventListener("focus", reconcile);
         };
     }, [hasPendingLogs, token, userId]);
 
@@ -1138,12 +1148,19 @@ export default function VideoPage() {
     const syncBackendVideoTasks = async (baseLogs?: GenerationLog[]) => {
         const config = effectiveConfigRef.current;
         if (!token || !usesBackendVideoTasks(config)) return baseLogs || logsRef.current;
+        const active = () => useUserStore.getState().token === token && useUserStore.getState().user?.id === userId;
         try {
             const tasks = await listVideoGenerationTasks(config);
-            backendTaskSyncTokenRef.current = token;
-            const recoverableTasks = tasks.filter(isRecoverableBackendVideoTask);
-            activeBackendTaskIdsRef.current = new Set(recoverableTasks.flatMap((task) => [task.id, task.task_id, task.video_id]).filter((id): id is string => Boolean(id)));
+            if (!active()) return baseLogs || logsRef.current;
             const currentLogs = baseLogs || (await readStoredLogs());
+            if (!active()) return baseLogs || logsRef.current;
+            backendTaskSyncTokenRef.current = token;
+            // Terminal backend results must correct existing pending history too. Do not recreate deleted terminal history.
+            const recoverableTasks = tasks.filter((task) => isRecoverableBackendVideoTask(task) || currentLogs.some((log) =>
+                (log.status === "生成中" || log.status === "失败") && !log.video &&
+                (log.id === (task.source_id || task.sourceId) || videoTaskIdentityKeys(task).some((key) => videoLogBackendMergeKeys(log).includes(key))),
+            ));
+            activeBackendTaskIdsRef.current = new Set(tasks.filter(isRecoverableBackendVideoTask).flatMap((task) => [task.id, task.task_id, task.video_id]).filter((id): id is string => Boolean(id)));
             const mergedLogs = recoverableTasks.length ? mergeBackendVideoTasks(currentLogs, recoverableTasks, config) : currentLogs;
             const normalizedLogs = expireStaleVideoLogs(mergedLogs, Date.now(), activeBackendTaskIdsRef.current);
             const expiredLogs = normalizedLogs.filter((log, index) => log !== mergedLogs[index]);
@@ -1154,8 +1171,12 @@ export default function VideoPage() {
             const taskKeys = new Set(recoverableTasks.flatMap(videoTaskIdentityKeys));
             const recoveredLogs = normalizedLogs.filter((log) => videoLogIdentityKeys(log).some((key) => taskKeys.has(key)));
             await persistStoredVideoLogs(recoveredLogs);
+            if (!active()) return baseLogs || logsRef.current;
+            const correctedLogs = recoveredLogs.filter((log) => (log.status === "成功" || log.status === "失败") && currentLogs.some((prior) => prior.id === log.id && prior.status !== log.status));
+            if (correctedLogs.length) await saveVideoGenerationLogs(token, correctedLogs.map(serializeLog)).catch(() => undefined);
+            if (!active()) return baseLogs || logsRef.current;
             setLogs((value) => dedupeVideoLogs([...normalizedLogs, ...value.filter((log) => log.status === "停止中" || log.status === "已停止")]));
-            setResults((value) => mergePendingLogResults(value, normalizedLogs.filter((log) => ((log.status === "生成中" || log.status === "失败") && log.task && !log.video) || expiredLogs.some((expired) => expired.id === log.id))));
+            setResults((value) => mergePendingLogResults(value, normalizedLogs));
             return normalizedLogs;
         } catch {
             return baseLogs || logsRef.current;
@@ -2778,7 +2799,10 @@ function updateResultByLogId(results: GenerationResult[], logId: string, next: P
 }
 
 function mergePendingLogResults(results: GenerationResult[], logs: GenerationLog[]) {
-    const updatedResults = results.map((result) => {
+    const updatedResults = results.filter((result) => {
+        const log = findMatchingPendingLogForResult(result, logs);
+        return result.status === "stopped" || result.status === "stopping" || !(log?.status === "成功" && log.video);
+    }).map((result) => {
         const log = findMatchingPendingLogForResult(result, logs);
         if (!log || result.status === "stopped" || result.status === "stopping" && log.status !== "停止中") return result;
         const status = log.status === "停止中" ? "stopping" as const : log.status === "失败" ? "failed" as const : result.status;
@@ -2786,7 +2810,7 @@ function mergePendingLogResults(results: GenerationResult[], logs: GenerationLog
     });
     const existingLogIds = new Set(updatedResults.flatMap((item) => [item.taskLogId, item.id]).filter((id): id is string => Boolean(id)));
     const existingTaskKeys = new Set(updatedResults.flatMap(videoResultIdentityKeys));
-    const pendingResults = logs.filter((log) => !existingLogIds.has(log.id) && !videoLogIdentityKeys(log).some((key) => existingTaskKeys.has(key))).map((log) => createResultFromLog(log, log.status === "停止中" ? "stopping" : log.status === "失败" ? "failed" : "pending"));
+    const pendingResults = logs.filter((log) => (log.status === "生成中" || log.status === "停止中" || log.status === "失败") && log.task && !log.video && !existingLogIds.has(log.id) && !videoLogIdentityKeys(log).some((key) => existingTaskKeys.has(key))).map((log) => createResultFromLog(log, log.status === "停止中" ? "stopping" : log.status === "失败" ? "failed" : "pending"));
     return pendingResults.length ? sortVideoResults([...pendingResults, ...updatedResults]) : sortVideoResults(updatedResults);
 }
 
