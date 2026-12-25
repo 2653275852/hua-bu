@@ -467,6 +467,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         const preservedDirtyProjectIds = keepLoadedProjectList ? get().dirtyProjectIds : {};
         const preservedSavedAt = keepLoadedProjectList ? get().savedAt : {};
         const preservedRecoveryDrafts = keepLoadedProjectList ? get().recoveryDrafts : [];
+        const preservedDirtyProjects = get().projects.filter((project) => get().dirtyProjectIds[project.id]);
         recoveryRestoreComplete = !focusedProjectId;
         const session = ++activeSession;
         activeAccount = account;
@@ -560,6 +561,43 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
                     .then((projects) => ({ projects, error: "", loaded: true }))
                     .catch((error: unknown) => ({ projects: [] as CanvasProject[], error: "服务器画布读取失败，当前仅显示本机草稿：" + detail(error), loaded: false }))
                 : Promise.resolve({ projects: [] as CanvasProject[], error: "", loaded: true });
+            let earlyRemoteResult: Awaited<typeof remoteRequest> | undefined;
+            // The library endpoint returns summaries. Show those immediately and defer local full-canvas recovery
+            // until a canvas is opened, so a large local journal cannot block or exhaust the list page.
+            if (!focusedProjectId && token && userId) {
+                earlyRemoteResult = await remoteRequest;
+                if (earlyRemoteResult.loaded && earlyRemoteResult.projects.every((project) => project.isSummary)) {
+                    if (activeSession !== session || useUserStore.getState().token !== token) return;
+                    const savedAt = Object.fromEntries(earlyRemoteResult.projects.map((project) => [project.id, project.updatedAt]));
+                    const remoteIds = new Set(earlyRemoteResult.projects.map((project) => project.id));
+                    const localOnlySummaries = preservedDirtyProjects
+                        .filter((project) => !remoteIds.has(project.id))
+                        .map((project) => ({
+                            ...project,
+                            nodes: [],
+                            connections: [],
+                            chatSessions: [],
+                            activeChatId: null,
+                            agentConfig: null,
+                            isSummary: true,
+                            nodeCount: project.nodes.length,
+                            connectionCount: project.connections.length,
+                        }));
+                    const dirtyProjectIds = Object.fromEntries(localOnlySummaries.map((project) => [project.id, true]));
+                    recoveryRestoreComplete = true;
+                    set({
+                        recoveryDrafts: preservedRecoveryDrafts,
+                        projects: [...earlyRemoteResult.projects, ...localOnlySummaries],
+                        dirtyProjectIds,
+                        savedAt,
+                        loadError: "",
+                        localSaveError: "",
+                        hydrated: true,
+                        projectListLoaded: true,
+                    });
+                    return;
+                }
+            }
             try {
                 let raw = await localForageStorage.getItem(draftKey(owner));
                 if (activeSession !== session) return;
@@ -603,7 +641,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
                     }
                 }
             } catch (error) { localError = "本机草稿读取失败：" + detail(error); }
-            const remoteResult = await remoteRequest;
+            const remoteResult = earlyRemoteResult || await remoteRequest;
             const remote = remoteResult.projects;
             const loadError = remoteResult.error;
             const projectListLoaded = remoteResult.loaded;

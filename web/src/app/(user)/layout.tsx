@@ -27,6 +27,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const isProtectedPage = protectedPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
     const projectId = pathname.match(/^\/canvas\/([^/]+)\/?$/)?.[1];
     const needsLibrary = pathname === "/canvas" || pathname.startsWith("/canvas/") || pathname === "/assets" || pathname.startsWith("/assets/") || pathname === "/asset-library" || pathname.startsWith("/asset-library/");
+    const needsAccountAssets = pathname.startsWith("/canvas/") || pathname === "/assets" || pathname.startsWith("/assets/") || pathname === "/asset-library" || pathname.startsWith("/asset-library/");
 
     useEffect(() => {
         if (!isReady || !isProtectedPage || sessionInvalid || (token && user && user.role !== "guest")) return;
@@ -41,7 +42,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     }, [needsLibrary, projectId, isReady, sessionInvalid, userId, token]);
 
     useEffect(() => {
-        if (!isReady || !userId || !token || sessionInvalid) return;
+        if (!isReady || !userId || !token || sessionInvalid || !needsAccountAssets) return;
         let cancelled = false;
         void fetchUserConfig(token).then(async (config) => {
             const { useAssetStore } = await import("@/stores/use-asset-store");
@@ -50,7 +51,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
             }
         }).catch(() => {});
         return () => { cancelled = true; };
-    }, [isReady, sessionInvalid, userId, token]);
+    }, [isReady, needsAccountAssets, sessionInvalid, userId, token]);
 
     return (
         <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
