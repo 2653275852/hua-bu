@@ -270,13 +270,16 @@ export default function CanvasPage() {
     const userId = useUserStore((state) => state.user?.id);
     const owner = useCanvasStore((state) => state.ownerId);
     const hydrated = useCanvasStore((state) => state.hydrated);
+    // Account hydration also covers the library's lightweight summaries.
+    // Never mount the editor until this project's full snapshot replaces its summary.
+    const projectIsSummary = useCanvasStore((state) => state.projects.find((project) => project.id === params.id)?.isSummary === true);
     const editorVersion = useCanvasStore((state) => state.editorVersions[params.id] || 0);
 
     useEffect(() => {
         setMounted(true);
     }, []);
 
-    if (!mounted || !ready || !token || !userId || !hydrated || owner !== userId) return <CanvasRefreshShell />;
+    if (!mounted || !ready || !token || !userId || !hydrated || owner !== userId || projectIsSummary) return <CanvasRefreshShell />;
 
     return <InfiniteCanvasPage key={owner + ":" + params.id + ":" + editorVersion} projectId={params.id} />;
 }
