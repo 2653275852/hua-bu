@@ -23,6 +23,7 @@ export type CanvasAssistantComposerProps = {
     continuousProduction: boolean;
     onContinuousProductionChange: (enabled: boolean) => void;
     showContinuousProductionControl?: boolean;
+    placeholder?: string;
     modelControls?: ReactNode;
     codexControls?: ReactNode;
     references: CanvasAssistantReference[];
@@ -50,6 +51,7 @@ export function CanvasAssistantComposer({
     continuousProduction,
     onContinuousProductionChange,
     showContinuousProductionControl = true,
+    placeholder,
     modelControls,
     codexControls,
     references,
@@ -117,7 +119,7 @@ export function CanvasAssistantComposer({
                     onSubmit={submit}
                     className="thin-scrollbar min-h-20 max-h-[220px] w-full px-1 py-0 text-sm leading-5"
                     style={{ color: theme.node.text }}
-                    placeholder={isRunning ? "补充要求，Agent 会在下一轮决策前读取" : "描述创作目标，或让我继续操作画布"}
+                    placeholder={placeholder ?? (isRunning ? "补充要求，Agent 会在下一轮决策前读取" : "描述创作目标，或让我继续操作画布")}
                     placeholderClassName="!left-1 !top-0"
                 />
                 <div className="@container mt-2 flex items-end justify-between gap-2">

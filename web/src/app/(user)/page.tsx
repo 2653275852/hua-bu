@@ -152,7 +152,6 @@ export default function IndexPage() {
                         <h1 className="text-balance text-[clamp(2.15rem,4.4vw,3.8rem)] font-semibold leading-[1.04] tracking-[-0.035em] text-foreground">从一个想法，推进到可交付作品</h1>
                         <p className="mx-auto mt-4 max-w-2xl text-pretty text-sm leading-6 text-muted-foreground sm:text-base sm:leading-7">在同一个画布里组织剧本、素材、镜头和生成任务，让创作 Agent 直接理解上下文并继续工作。</p>
                     </div>
-                    <HomeBannerCarousel banners={HOME_BANNERS} />
                     <div className="mt-7 w-full max-w-[860px] sm:mt-8">
                         <CanvasAssistantComposer
                             prompt={prompt}
@@ -160,6 +159,7 @@ export default function IndexPage() {
                             continuousProduction={false}
                             onContinuousProductionChange={() => {}}
                             showContinuousProductionControl={false}
+                            placeholder="描述你的想法和创作需求，我来帮你实现"
                             references={pendingAssets.map((asset) => asset.reference)}
                             selectedSkills={selectedSkills}
                             agentConfig={agentConfig}
@@ -173,6 +173,9 @@ export default function IndexPage() {
                             onOpenAssets={() => setAssetPickerOpen(true)}
                             onPasteImage={(file) => void uploadFile(file)}
                         />
+                    </div>
+                    <div className="mt-6 w-screen sm:mt-8">
+                        <HomeBannerCarousel banners={HOME_BANNERS} />
                     </div>
                     <input ref={uploadInputRef} hidden type="file" accept="image/*,video/*,audio/*" onChange={onUploadInputChange} />
                 </section>

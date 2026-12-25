@@ -4,7 +4,7 @@
  * 文件职责：展示可拖动循环的首页横幅轮播，并处理横幅链接与视频预览。
  */
 
-import { memo, useRef, useState, type PointerEvent } from "react";
+import { memo, useEffect, useRef, useState, type PointerEvent } from "react";
 import { Button, Modal } from "antd";
 import { ChevronLeft, ChevronRight, Play } from "lucide-react";
 
@@ -21,7 +21,13 @@ const BANNER_WIDTH = "min(calc(100vw - 2rem), clamp(420px, 34vw, 520px))";
 const SIDE_BANNER_WIDTH = "min(calc(94vw - 1.88rem), clamp(394.8px, 31.96vw, 488.8px))";
 
 const getBannerAngle = (offset: number) => (offset === 0 ? 0 : offset < 0 ? 12 : -12);
-const getBannerTransform = (offset: number) => `perspective(900px) rotateY(${getBannerAngle(offset)}deg)`;
+const getBannerTranslate = (offset: number) => {
+    const drag = "var(--banner-drag-x, 0px)";
+    const horizontal = offset < 0 ? `calc(-50% - ${SIDE_BANNER_WIDTH} + 16px + ${drag})` : offset > 0 ? `calc(-50% + ${SIDE_BANNER_WIDTH} - 16px + ${drag})` : `calc(-50% + ${drag})`;
+    return `${horizontal} -50%`;
+};
+
+const getBannerTransform = (offset: number, active: boolean) => `perspective(900px) rotateY(calc(${getBannerAngle(offset)}deg - var(--banner-drag-angle, 0deg))) scale(${active ? 1.064 : 1})`;
 
 const AnimatedBannerImage = memo(function AnimatedBannerImage({ src, alt, active }: { src: string; alt: string; active: boolean }) {
     return <img src={src} alt={alt} draggable={false} decoding="async" loading={active ? "eager" : "lazy"} fetchPriority={active ? "high" : "auto"} className="block h-full w-full select-none rounded-[inherit] object-cover" />;
@@ -35,6 +41,8 @@ export const HomeBannerCarousel = memo(function HomeBannerCarousel({ banners }: 
     const carouselRef = useRef<HTMLDivElement>(null);
     const pointerStartRef = useRef<number | null>(null);
     const draggedRef = useRef(false);
+    const dragFrameRef = useRef<number | null>(null);
+    const pendingDragDistanceRef = useRef(0);
     const visibleBanners = [-1, 0, 1].map((offset) => {
         const position = activePosition + offset;
         const index = ((position % banners.length) + banners.length) % banners.length;
@@ -60,18 +68,21 @@ export const HomeBannerCarousel = memo(function HomeBannerCarousel({ banners }: 
     };
 
     const setCardTransitionDuration = (duration: string) => {
-        carouselRef.current?.querySelectorAll<HTMLElement>("[data-banner-card]").forEach((card) => {
-            card.style.transitionDuration = duration;
-        });
+        carouselRef.current?.style.setProperty("--banner-transition-duration", duration);
     };
 
     const setDragOffset = (distance: number) => {
-        carouselRef.current?.style.setProperty("--banner-drag-x", distance + "px");
         const progress = Math.max(-1, Math.min(1, distance / 160));
-        carouselRef.current?.querySelectorAll<HTMLElement>("[data-banner-offset]").forEach((card) => {
-            const offset = Number(card.dataset.bannerOffset);
-            const baseAngle = getBannerAngle(offset);
-            card.style.transform = "perspective(900px) rotateY(" + (baseAngle - progress * 12) + "deg)";
+        carouselRef.current?.style.setProperty("--banner-drag-x", distance + "px");
+        carouselRef.current?.style.setProperty("--banner-drag-angle", progress * 12 + "deg");
+    };
+
+    const scheduleDragOffset = (distance: number) => {
+        pendingDragDistanceRef.current = distance;
+        if (dragFrameRef.current !== null) return;
+        dragFrameRef.current = window.requestAnimationFrame(() => {
+            dragFrameRef.current = null;
+            setDragOffset(pendingDragDistanceRef.current);
         });
     };
 
@@ -87,15 +98,23 @@ export const HomeBannerCarousel = memo(function HomeBannerCarousel({ banners }: 
         if (start === null) return;
         const distance = Math.max(-180, Math.min(180, event.clientX - start));
         draggedRef.current = Math.abs(distance) > 4;
-        setDragOffset(distance);
+        scheduleDragOffset(distance);
     };
 
     const finishDrag = (step = 0) => {
+        if (dragFrameRef.current !== null) {
+            window.cancelAnimationFrame(dragFrameRef.current);
+            dragFrameRef.current = null;
+        }
         pointerStartRef.current = null;
         setCardTransitionDuration("320ms");
         if (step) changeBanner(step);
         window.requestAnimationFrame(() => setDragOffset(0));
     };
+
+    useEffect(() => () => {
+        if (dragFrameRef.current !== null) window.cancelAnimationFrame(dragFrameRef.current);
+    }, []);
 
     const handlePointerUp = (event: PointerEvent<HTMLButtonElement>) => {
         const start = pointerStartRef.current;
@@ -136,6 +155,7 @@ export const HomeBannerCarousel = memo(function HomeBannerCarousel({ banners }: 
                     .home-banner-carousel-card {
                         width: ${BANNER_WIDTH} !important;
                         transform: none !important;
+                        translate: -50% -50% !important;
                     }
 
                     .home-banner-carousel-card[data-banner-offset="-1"] {
@@ -161,18 +181,19 @@ export const HomeBannerCarousel = memo(function HomeBannerCarousel({ banners }: 
                             data-banner-card
                             data-banner-offset={offset}
                             className={cn(
-                                "home-banner-carousel-card absolute top-1/2 aspect-video rounded-[22px] outline-none transition-[left,width,transform,opacity] duration-300 [transition-timing-function:var(--motion-ease-premium)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+                                "home-banner-carousel-card absolute top-1/2 aspect-video rounded-[22px] outline-none transition-[left,translate,transform,opacity] duration-300 [transition-timing-function:var(--motion-ease-premium)] [will-change:translate,transform] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
                                 (banner.linkUrl || banner.videoUrl) && "cursor-pointer",
                             )}
                             style={{
-                                left: offset === 0 ? "calc(50% + var(--banner-drag-x, 0px))" : offset < 0 ? `calc(50% - ${SIDE_BANNER_WIDTH} + 16px + var(--banner-drag-x, 0px))` : `calc(50% + ${SIDE_BANNER_WIDTH} - 16px + var(--banner-drag-x, 0px))`,
-                                width: active ? BANNER_WIDTH : SIDE_BANNER_WIDTH,
-                                translate: "-50% -50%",
+                                left: "50%",
+                                width: SIDE_BANNER_WIDTH,
+                                translate: getBannerTranslate(offset),
                                 zIndex: active ? 3 : 1,
-                                transform: getBannerTransform(offset),
+                                transform: getBannerTransform(offset, active),
                                 transformOrigin: "center center",
                                 backfaceVisibility: "hidden",
                                 touchAction: "pan-y",
+                                transitionDuration: "var(--banner-transition-duration, 300ms)",
                             }}
                             onPointerDown={handlePointerDown}
                             onPointerMove={handlePointerMove}
