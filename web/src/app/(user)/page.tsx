@@ -51,6 +51,7 @@ export default function IndexPage() {
     const effectiveConfig = useEffectiveConfig();
     const createProject = useCanvasStore((state) => state.createProject);
     const hydrated = useCanvasStore((state) => state.hydrated);
+    const projectListLoaded = useCanvasStore((state) => state.projectListLoaded);
     const [promptShowcase, setPromptShowcase] = useState<Prompt[]>([]);
     const [previewIndex, setPreviewIndex] = useState(0);
     const [previewOpen, setPreviewOpen] = useState(false);
@@ -116,24 +117,38 @@ export default function IndexPage() {
         if (file) void uploadFile(file);
     };
 
-    const submit = (nextPrompt = prompt, referenceIds = pendingAssets.map((asset) => asset.nodeId)) => {
+    const submit = async (nextPrompt = prompt, referenceIds = pendingAssets.map((asset) => asset.nodeId)) => {
         const text = nextPrompt.trim();
         if (!text || submitting) return;
-        const { token, user, isReady } = useUserStore.getState();
-        // Do not create a project until the store has hydrated for the same account that will own it.
-        if (!hydrated || !isReady || (token && !user?.id) || useCanvasStore.getState().ownerId !== (user?.id || "guest")) {
-            message.info("画布数据正在加载，请稍后再试");
+        const { token, user, isReady, sessionInvalid } = useUserStore.getState();
+        if (!isReady || sessionInvalid || (token && !user?.id)) {
+            message.info("账号状态尚未就绪，请稍后再试");
             return;
         }
         setSubmitting(true);
-        const titles = new Set(useCanvasStore.getState().projects.map(({ title }) => title));
-        let title = "无限画布";
-        for (let i = 1; titles.has(title); i++) title = `无限画布 ${i}`;
-        const projectId = createProject(title, {
-            agentConfig,
-            pendingAgentRequest: { prompt: text, assets: pendingAssets.filter((asset) => referenceIds.includes(asset.nodeId)), skills: selectedSkills },
-        });
-        router.push(`/canvas/${projectId}`);
+        try {
+            let state = useCanvasStore.getState();
+            if (!hydrated || !projectListLoaded || state.ownerId !== (user?.id || "guest")) {
+                await state.loadAccount(token, user?.id);
+            }
+            const latestUser = useUserStore.getState();
+            state = useCanvasStore.getState();
+            if (latestUser.token !== token || latestUser.user?.id !== user?.id || !state.projectListLoaded || state.ownerId !== (user?.id || "guest")) {
+                throw new Error("账号画布尚未加载完成，请重新发送");
+            }
+            const titles = new Set(state.projects.map(({ title }) => title));
+            let title = "无限画布";
+            for (let i = 1; titles.has(title); i++) title = `无限画布 ${i}`;
+            const projectId = createProject(title, {
+                agentConfig,
+                pendingAgentRequest: { prompt: text, assets: pendingAssets.filter((asset) => referenceIds.includes(asset.nodeId)), skills: selectedSkills },
+            });
+            router.push(`/canvas/${projectId}`);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "画布加载失败，请重试");
+        } finally {
+            setSubmitting(false);
+        }
     };
 
     const selectSkill = (skill: CanvasAgentSkillSelection) => {
@@ -149,7 +164,7 @@ export default function IndexPage() {
                 <section className="relative flex min-h-[calc(100svh-4rem)] flex-col items-center justify-center py-8 sm:py-10 lg:py-12">
                     <div className="mb-6 max-w-3xl text-center sm:mb-7">
                         <p className="mb-3 text-xs font-semibold uppercase tracking-[0.22em] text-primary">AI Creative Workspace</p>
-                        <h1 className="text-balance text-[clamp(2.15rem,4.4vw,3.8rem)] font-semibold leading-[1.04] tracking-[-0.035em] text-foreground">从一个想法，推进到可交付作品</h1>
+                        <h1 className="whitespace-nowrap text-[clamp(1rem,3vw,2.6rem)] font-semibold leading-[1.08] tracking-[-0.035em] text-foreground">从一个想法，推进到可交付作品</h1>
                         <p className="mx-auto mt-4 max-w-2xl text-pretty text-sm leading-6 text-muted-foreground sm:text-base sm:leading-7">在同一个画布里组织剧本、素材、镜头和生成任务，让创作 Agent 直接理解上下文并继续工作。</p>
                     </div>
                     <div className="mt-7 w-full max-w-[860px] sm:mt-8">

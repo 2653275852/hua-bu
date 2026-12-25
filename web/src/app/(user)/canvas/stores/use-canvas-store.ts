@@ -58,6 +58,7 @@ type CanvasStore = {
     preserveDraft: (id: string) => void;
     discardRecoveryDrafts: (drafts: CanvasProject[]) => Promise<void>;
     hydrated: boolean;
+    projectListLoaded: boolean;
     ownerId: string;
     projects: CanvasProject[];
     dirtyProjectIds: Record<string, boolean>;
@@ -140,6 +141,13 @@ function scheduleSave(id: string, delay = 1500) {
 }
 const draftKey = (owner: string) => CANVAS_STORE_KEY + ":account:" + owner;
 const detail = (error: unknown) => error instanceof Error ? error.message : "未知错误";
+async function readLocalDraftEntries(keys: string[]) {
+    const entries: Array<{ key: string; raw: string | null }> = [];
+    for (let index = 0; index < keys.length; index += 16) {
+        entries.push(...await Promise.all(keys.slice(index, index + 16).map(async (key) => ({ key, raw: await localForageStorage.getItem(key) }))));
+    }
+    return entries;
+}
 const accountReady = (state: CanvasStore) => {
     const { token, user, isReady } = useUserStore.getState();
     const owner = token && user?.id ? user.id : "guest";
@@ -271,6 +279,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         return get().importProject({ ...draft, title: draft.title + "（恢复草稿）" });
     },
     hydrated: false,
+    projectListLoaded: false,
     ownerId: "",
     projects: [],
     dirtyProjectIds: {},
@@ -426,10 +435,13 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     loadAccount: (token, userId, focusedProjectId) => {
         const owner = token && userId ? userId : "guest";
         const account = owner + ":" + token;
-        if (activeAccount === account && (!focusedProjectId || get().projects.some((project) => project.id === focusedProjectId && isFullCanvasProject(project)))) return loadPromise || Promise.resolve();
+        const hasRequestedProject = focusedProjectId
+            ? get().projects.some((project) => project.id === focusedProjectId && isFullCanvasProject(project))
+            : get().projectListLoaded;
+        if (activeAccount === account && hasRequestedProject) return loadPromise || Promise.resolve();
         // A newer login in this browser refreshes credentials, not canvas data.
         // Do not reload DB snapshots over unsaved nodes or interrupt the Agent.
-        if (get().hydrated && get().ownerId === owner && owner !== "guest" && (!focusedProjectId || get().projects.some((project) => project.id === focusedProjectId && isFullCanvasProject(project)))) {
+        if (get().hydrated && get().ownerId === owner && owner !== "guest" && hasRequestedProject) {
             const previousSession = activeSession;
             activeAccount = account;
             ++activeSession;
@@ -450,16 +462,28 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         autoTimers.clear();dirtySince.clear();suspended.clear();editing.clear();
         const previousWrite = flushCanvasLocalDrafts();
         discardedDrafts = new Set();
+        const keepLoadedProjectList = Boolean(focusedProjectId && get().hydrated && get().projectListLoaded && get().ownerId === owner);
+        const preservedProjects = keepLoadedProjectList ? get().projects : [];
+        const preservedDirtyProjectIds = keepLoadedProjectList ? get().dirtyProjectIds : {};
+        const preservedSavedAt = keepLoadedProjectList ? get().savedAt : {};
+        const preservedRecoveryDrafts = keepLoadedProjectList ? get().recoveryDrafts : [];
         recoveryRestoreComplete = !focusedProjectId;
         const session = ++activeSession;
         activeAccount = account;
-        set({ leases: {}, recoveryDrafts: [], hydrated: false, ownerId: owner, projects: [], dirtyProjectIds: {}, savingProjectIds: {}, savedAt: {}, syncErrors: {}, saveIssues: {}, loadError: "", localSaveError: "", editorVersions: {} });
+        set({ leases: {}, recoveryDrafts: preservedRecoveryDrafts, hydrated: keepLoadedProjectList, projectListLoaded: keepLoadedProjectList, ownerId: owner, projects: preservedProjects, dirtyProjectIds: preservedDirtyProjectIds, savingProjectIds: {}, savedAt: preservedSavedAt, syncErrors: {}, saveIssues: {}, loadError: "", localSaveError: "", editorVersions: {} });
         loadPromise = (async () => {
             await previousWrite;
             let focusedLoadError = "";
             if (focusedProjectId && token && userId) {
                 const focusedCandidates: Array<{ project: CanvasProject; dirty: boolean }> = [];
                 const focusedDiscarded = new Set<string>();
+                const focusedRemoteRequest = getCanvasProject(token, focusedProjectId)
+                    .then((project) => ({ project, notFound: false, error: "" }))
+                    .catch((error: unknown) => ({
+                        project: null,
+                        notFound: error instanceof ApiRequestError && error.status === 404,
+                        error: error instanceof ApiRequestError && error.status === 404 ? "" : "服务器画布读取失败：" + detail(error),
+                    }));
                 try {
                     const prefix = journalPrefix(owner) + focusedProjectId + ":";
                     for (const key of await localDraftKeys()) {
@@ -475,14 +499,10 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
                     focusedLoadError = "本机画布草稿读取失败：" + detail(error);
                 }
 
-                let focusedRemote: CanvasProject | null = null;
-                let focusedNotFound = false;
-                try {
-                    focusedRemote = await getCanvasProject(token, focusedProjectId);
-                } catch (error) {
-                    focusedNotFound = error instanceof ApiRequestError && error.status === 404;
-                    if (!focusedNotFound) focusedLoadError ||= "服务器画布读取失败：" + detail(error);
-                }
+                const focusedResult = await focusedRemoteRequest;
+                const focusedRemote = focusedResult.project;
+                const focusedNotFound = focusedResult.notFound;
+                focusedLoadError ||= focusedResult.error;
                 if (activeSession !== session || useUserStore.getState().token !== token) return;
 
                 const focusedLocal = focusedCandidates
@@ -502,13 +522,28 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
                 }
                 discardedDrafts = focusedDiscarded;
                 recoveryRestoreComplete = true;
+                const liveProjects = get().projects;
+                const liveFocused = liveProjects.find((project) => project.id === focusedProjectId);
+                const useLiveFocused = Boolean(liveFocused && get().dirtyProjectIds[focusedProjectId]);
+                const resolvedFocused = useLiveFocused ? liveFocused : focusedProject;
+                const nextProjects = get().projectListLoaded
+                    ? [
+                        ...liveProjects.filter((project) => project.id !== focusedProjectId),
+                        ...(resolvedFocused ? [resolvedFocused] : []),
+                    ].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+                    : resolvedFocused ? [resolvedFocused] : [];
+                const nextDirtyProjectIds = { ...get().dirtyProjectIds };
+                if (resolvedFocused && !focusedRemote) nextDirtyProjectIds[resolvedFocused.id] = true;
+                else if (!useLiveFocused) delete nextDirtyProjectIds[focusedProjectId];
+                const nextSavedAt = { ...get().savedAt };
+                if (focusedRemote) nextSavedAt[focusedRemote.id] = focusedRemote.updatedAt;
                 set({
-                    projects: focusedProject ? [focusedProject] : [],
-                    dirtyProjectIds: focusedProject && !focusedRemote ? { [focusedProject.id]: true } : {},
-                    savedAt: focusedRemote ? { [focusedRemote.id]: focusedRemote.updatedAt } : {},
-                    recoveryDrafts: uniqueCanvasDrafts([...savedRecoveryDrafts, ...focusedRecovery], focusedRemote ? [focusedRemote] : []),
+                    projects: nextProjects,
+                    dirtyProjectIds: nextDirtyProjectIds,
+                    savedAt: nextSavedAt,
+                    recoveryDrafts: uniqueCanvasDrafts([...get().recoveryDrafts, ...savedRecoveryDrafts, ...focusedRecovery], focusedRemote ? [focusedRemote] : []),
                     loadError: focusedLoadError,
-                    hydrated: Boolean(focusedProject || focusedNotFound),
+                    hydrated: Boolean(focusedProject || focusedNotFound || get().projectListLoaded),
                 });
                 if (focusedProject && !focusedRemote) suspended.add(focusedProject.id);
                 void flushCanvasLocalDrafts();
@@ -520,6 +555,11 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
             const recovered: CanvasProject[] = [];
             const discarded = new Set<string>();
             let localError = "";
+            const remoteRequest = token && userId
+                ? listCanvasProjects(token)
+                    .then((projects) => ({ projects, error: "", loaded: true }))
+                    .catch((error: unknown) => ({ projects: [] as CanvasProject[], error: "服务器画布读取失败，当前仅显示本机草稿：" + detail(error), loaded: false }))
+                : Promise.resolve({ projects: [] as CanvasProject[], error: "", loaded: true });
             try {
                 let raw = await localForageStorage.getItem(draftKey(owner));
                 if (activeSession !== session) return;
@@ -533,40 +573,40 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
                 }
                 if (raw) local = JSON.parse(raw).state || {};
                 for (const project of local.projects || []) candidates.push({ project, dirty: local.dirtyProjectIds?.[project.id] !== false });
-                for (const key of await localDraftKeys()) {
+                const allKeys = await localDraftKeys();
+                const ownerJournalKeys = allKeys.filter((key) => key.startsWith(journalPrefix(owner)) || key.startsWith(CANVAS_STORE_KEY + ":recovery:" + owner + ":"));
+                const ownerDiscardedKeys = allKeys.filter((key) => key.startsWith(discardedPrefix(owner)));
+                ownerDiscardedKeys.forEach((key) => discarded.add(key.slice(discardedPrefix(owner).length)));
+                for (const { key, raw } of await readLocalDraftEntries(ownerJournalKeys)) {
+                    if (!raw) continue;
                     if (key.startsWith(discardedPrefix(owner))) {
                         discarded.add(key.slice(discardedPrefix(owner).length));
                     } else if (key.startsWith(journalPrefix(owner))) {
-                        const raw = await localForageStorage.getItem(key);
-                        if (raw) {
-                            const record = JSON.parse(raw);
-                            if (record.project?.id) {
-                                candidates.push(record);
-                                if (key.endsWith(emergencyKeySuffix)) {
-                                    const regularKey = key.slice(0, -emergencyKeySuffix.length);
-                                    try {
-                                        const currentRaw = await localForageStorage.getItem(regularKey);
-                                        const current = currentRaw ? JSON.parse(currentRaw) : null;
-                                        const emergencyIsNewer = !current?.project?.id || Date.parse(record.project.updatedAt || "") > Date.parse(current.project.updatedAt || "");
-                                        if (emergencyIsNewer) await localForageStorage.setItem(regularKey, JSON.stringify(record));
-                                        await localForageStorage.removeItem(key);
-                                    } catch { /* Keep the old full emergency copy if migration cannot be confirmed. */ }
-                                }
-                            } else if (key.endsWith(emergencyKeySuffix)) {
-                                try { await localForageStorage.removeItem(key); } catch { /* A pointer is expendable; it contains no project data. */ }
+                        const record = JSON.parse(raw);
+                        if (record.project?.id) {
+                            candidates.push(record);
+                            if (key.endsWith(emergencyKeySuffix)) {
+                                const regularKey = key.slice(0, -emergencyKeySuffix.length);
+                                try {
+                                    const currentRaw = await localForageStorage.getItem(regularKey);
+                                    const current = currentRaw ? JSON.parse(currentRaw) : null;
+                                    const emergencyIsNewer = !current?.project?.id || Date.parse(record.project.updatedAt || "") > Date.parse(current.project.updatedAt || "");
+                                    if (emergencyIsNewer) await localForageStorage.setItem(regularKey, JSON.stringify(record));
+                                    await localForageStorage.removeItem(key);
+                                } catch { /* Keep the old full emergency copy if migration cannot be confirmed. */ }
                             }
+                        } else if (key.endsWith(emergencyKeySuffix)) {
+                            try { await localForageStorage.removeItem(key); } catch { /* A pointer is expendable; it contains no project data. */ }
                         }
                     } else if (key.startsWith(CANVAS_STORE_KEY + ":recovery:" + owner + ":")) {
-                        const raw = await localForageStorage.getItem(key); if (raw) recovered.push(...JSON.parse(raw));
+                        recovered.push(...JSON.parse(raw));
                     }
                 }
             } catch (error) { localError = "本机草稿读取失败：" + detail(error); }
-            let remote: CanvasProject[] = [];
-            let loadError = "";
-            if (token && userId) {
-                try { remote = await listCanvasProjects(token); }
-                catch (error) { loadError = "服务器画布读取失败，当前仅显示本机草稿：" + detail(error); }
-            }
+            const remoteResult = await remoteRequest;
+            const remote = remoteResult.projects;
+            const loadError = remoteResult.error;
+            const projectListLoaded = remoteResult.loaded;
             if (activeSession !== session || useUserStore.getState().token !== token) return;
             const remoteProjects = new Map(remote.map((project) => [project.id, project]));
             const projects = new Map(remoteProjects);
@@ -602,7 +642,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
             }
             discardedDrafts = discarded;
             recoveryRestoreComplete = true;
-            set({ recoveryDrafts: unique, projects: Array.from(projects.values()).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)), dirtyProjectIds: dirty, savedAt, loadError, localSaveError: localError, hydrated: true });
+            set({ recoveryDrafts: unique, projects: Array.from(projects.values()).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)), dirtyProjectIds: dirty, savedAt, loadError, localSaveError: localError, hydrated: true, projectListLoaded });
             await flushCanvasLocalDrafts();
         })();
         return loadPromise;

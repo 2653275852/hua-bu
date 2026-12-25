@@ -26,7 +26,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const sessionInvalid = useUserStore((state) => state.sessionInvalid);
     const isProtectedPage = protectedPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
     const projectId = pathname.match(/^\/canvas\/([^/]+)\/?$/)?.[1];
-    const needsLibrary = pathname === "/" || pathname === "/canvas" || pathname.startsWith("/canvas/") || pathname === "/assets" || pathname.startsWith("/assets/") || pathname === "/asset-library" || pathname.startsWith("/asset-library/");
+    const needsLibrary = pathname === "/canvas" || pathname.startsWith("/canvas/") || pathname === "/assets" || pathname.startsWith("/assets/") || pathname === "/asset-library" || pathname.startsWith("/asset-library/");
 
     useEffect(() => {
         if (!isReady || !isProtectedPage || sessionInvalid || (token && user && user.role !== "guest")) return;
