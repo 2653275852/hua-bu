@@ -263,7 +263,6 @@ export type CanvasManualModel = {
 export type CanvasManualModels = Partial<Record<"image" | "video" | "audio", CanvasManualModel>>;
 
 export type CanvasAgentConfig = {
-    sceneId?: "drama" | "marketing";
     manualNodeModels?: CanvasManualModels;
     automaticCreativeMethods?: boolean;
     canvasAspectRatio?: string;
@@ -337,7 +336,6 @@ export type CanvasAgentProductionProgress = {
 };
 
 export type CanvasAgentState = {
-    workflow?: import("./agent/scenes/workflow").SceneWorkflow;
     /** 工具与真实节点维护的执行台账；与聊天摘要分开保存，模型不能直接写入。 */
     productionProgress?: CanvasAgentProductionProgress;
     phase: CanvasAgentPhase;

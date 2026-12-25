@@ -87,7 +87,6 @@ export function StudioEntry({scene}: {scene?: "drama" | "marketing"}) {
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [agentConfig, setAgentConfig] = useState<CanvasAgentConfig>(() => ({
-        sceneId: scene,
         textApiMode: "chat",
         autoGenerateMedia: false,
         imageQuality: effectiveConfig.quality,
@@ -112,7 +111,7 @@ export function StudioEntry({scene}: {scene?: "drama" | "marketing"}) {
         setScriptMode(draft?.scriptMode || "upload");
         setPendingAssets(draft?.assets || []);
         setSelectedSkills(draft?.skills || []);
-        setAgentConfig({...draft?.config || initialConfig,sceneId:next});
+        setAgentConfig(draft?.config || initialConfig);
         draftPrefix.current = draft?.prefix || "";
         uploadRole.current = "";
         setAssetPickerOpen(false);
