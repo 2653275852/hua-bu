@@ -11,9 +11,9 @@ import "./globals.css";
 import React from "react";
 
 export const metadata: Metadata = {
-    title: "AI 短剧｜开发版",
-    description: "AI 短剧独立开发环境，与羊羔肉集团正式版分开运行",
-    icons: { icon: "/huabu/logo.svg" },
+    title: "蜂鸟云图",
+    description: "蜂鸟云图，一站式 AI 内容创作与无限画布工作空间",
+    icons: { icon: "/huabu/brand/fengniaoyuntu@2x.png" },
 };
 
 export default function RootLayout({

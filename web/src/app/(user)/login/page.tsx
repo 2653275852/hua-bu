@@ -89,7 +89,7 @@ function LoginContent() {
         <main className="app-workspace-bg h-full min-h-0 overflow-y-auto px-4 py-4 sm:px-6 sm:py-6 lg:p-8">
             <section className="mx-auto grid min-h-full w-full max-w-6xl overflow-hidden rounded-[28px] border border-border/70 bg-card/80 shadow-[var(--surface-shadow-floating)] backdrop-blur-xl lg:grid-cols-[1.12fr_.88fr]">
                 <div className="relative hidden min-h-[680px] overflow-hidden bg-[#111329] lg:block">
-                    <img src="/huabu/banners/canvas-agent.webp" alt="AI 短剧创作画布" className="absolute inset-0 h-full w-full object-cover opacity-65" />
+                    <img src="/huabu/banners/canvas-agent.webp" alt="蜂鸟云图创作画布" className="absolute inset-0 h-full w-full object-cover opacity-65" />
                     <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(17,19,41,.18),rgba(17,19,41,.86)_70%,#111329)]" />
                     <div className="relative flex h-full flex-col justify-between p-10 text-white xl:p-12">
                         <Link href="/" className="inline-flex w-fit items-center gap-2 text-sm text-white/75 transition-colors hover:text-white">
@@ -116,11 +116,10 @@ function LoginContent() {
                     <div className="w-full max-w-[420px]">
                         <div className="mb-8">
                             <div className="mb-7 flex items-center gap-3">
-                                <img src="/huabu/logo.svg" alt="AI 短剧开发版" width={64} height={64} className="size-16 shrink-0 object-contain" />
+                                <img src="/huabu/brand/fengniaoyuntu@2x.png" alt="蜂鸟云图商标" width={64} height={64} className="size-16 shrink-0 object-cover object-left" />
                                 <div className="min-w-0">
-                                    <div className="text-xl font-semibold tracking-wider text-foreground">AI 短剧 · 开发版</div>
-                                    <div className="mt-1 text-[10px] tracking-[0.18em] text-muted-foreground">DEVELOPMENT</div>
-                                    <div className="mt-1.5 text-xs leading-5 text-muted-foreground">独立开发环境 · 7400</div>
+                                    <div className="text-xl font-semibold tracking-wider text-foreground">蜂鸟云图</div>
+                                    <div className="mt-1.5 text-xs leading-5 text-muted-foreground">AI 内容创作与无限画布</div>
                                 </div>
                             </div>
                             <h2 className="text-3xl font-semibold tracking-[-0.03em] text-foreground">{mode === "register" ? "创建账号" : "欢迎回来"}</h2>

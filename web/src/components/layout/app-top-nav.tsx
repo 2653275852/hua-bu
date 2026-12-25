@@ -36,9 +36,8 @@ export function AppTopNav() {
                         <button type="button" className="md:hidden" onClick={() => setMobileNavOpen(true)} aria-label="打开导航菜单">
                             <Menu />
                         </button>
-                        <Link prefetch={false} href="/" title="AI 短剧独立开发环境">
-                            <img src="/huabu/logo.svg" alt="AI 短剧开发版" width={30} height={30} />
-                            <span>AI 短剧 · 开发版</span>
+                        <Link prefetch={false} href="/" title="蜂鸟云图">
+                            <img className="studio-brand-image" src="/huabu/brand/fengniaoyuntu@2x.png" alt="蜂鸟云图" width={134} height={40} />
                         </Link>
                         <button type="button" className="hidden md:grid" onClick={toggleSidebar} aria-expanded={!collapsed}
                             aria-label={collapsed ? "展开侧栏" : "收起侧栏"} title={collapsed ? "展开侧栏" : "收起侧栏"}>

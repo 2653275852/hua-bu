@@ -218,7 +218,7 @@ export function StudioEntry({scene}: {scene?: "drama" | "marketing"}) {
                     {signedIn && <StudioModeSwitch />}
                 </div>
                 <section className="studio-mast">
-                    {!scene ? <div className="home-creation-heading"><span className="home-creation-brand">和创作 Agent</span>
+                    {!scene ? <div className="home-creation-heading"><span className="home-creation-brand">和蜂鸟云图</span>
                         <nav aria-label="创作类型"><Link prefetch={false} href="/" aria-current="page">创作</Link><Link prefetch={false} href="/drama">短剧</Link><Link prefetch={false} href="/marketing">营销</Link></nav>
                         <h1>聊聊创作想法</h1></div> : <h1>{isDrama ? "短剧 Agent" : isMarketing ? "营销广告 Agent" : "从一个想法，推进到可交付作品"}</h1>}
                     {scene && <p className="mb-8 text-center text-sm text-muted-foreground">{isDrama ? "从剧本到分镜，让角色与故事在画布中逐步成形" : "添加商品，写下真实卖点，让每次创意都有明确方向"}</p>}

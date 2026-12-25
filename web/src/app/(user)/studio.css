@@ -53,7 +53,10 @@
 .studio-brand { justify-content: space-between; padding: 22px 3px 28px; }
 .studio-brand a { gap: 9px; font-weight: 600; font-size: 15px; }
 .studio-workspace .studio-brand a, .studio-workspace .studio-projects a { color: var(--foreground); }
-.dark .studio-brand img { filter: invert(1); }
+/* Brand artwork keeps its original colors in both themes. */
+.studio-brand .studio-brand-image { width:134px; height:40px; object-fit:contain; }
+.studio-nav[data-collapsed=true] .studio-brand .studio-brand-image { width:32px; height:37px; object-fit:cover; object-position:left; }
+@media(max-width:767px) { .studio-brand .studio-brand-image { width:100px; height:30px; } }
 .studio-brand button { width: 32px; height: 32px; border-radius: 9px; place-items: center; cursor: pointer; color: var(--muted-foreground); }
 .studio-nav nav a { gap: 13px; border-radius: 11px; padding: 0 14px; height: 44px; margin-bottom: 5px; }
 .studio-nav nav a:not([aria-current]) { color: color-mix(in srgb, var(--foreground) 75%, var(--background)); }
