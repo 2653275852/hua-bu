@@ -16,13 +16,13 @@ import { useCopyText } from "@/hooks/use-copy-text";
 import { canvasAgentBudget, canvasAgentBudgetKey, withCanvasAgentContextWindow } from "@/lib/canvas-agent-budget";
 import { fetchCanvasAgentModelContextWindow } from "@/services/api/canvas-agent-context-window";
 import { canFallbackToLocalCanvasAgentArchive, saveCanvasAgentArchives, searchCanvasAgentArchives } from "@/services/api/canvas-agent-archives";
-import { boundCanvasAgentJson, saveCanvasAgentModelCallTrace, saveCanvasAgentTurnTrace, type CanvasAgentModelCallTrace } from "@/services/api/canvas-agent-traces";
+import { boundCanvasAgentToolResults, enqueueCanvasAgentTraceWrite, saveCanvasAgentModelCallTrace, saveCanvasAgentTurnTrace, type CanvasAgentModelCallTrace } from "@/services/api/canvas-agent-traces";
 import { requestCanvasAgentCheckpoint } from "@/services/api/canvas-agent";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { cn } from "@/lib/utils";
 import { fetchSystemAgentSkillFile } from "@/services/api/agent-skills";
 import type { AdminPublicSettings } from "@/services/api/admin";
-import { buildCanvasAgentBackgroundCheckpointInput } from "../agent/canvas-agent-memory";
+import { boundCanvasAgentLocalArchiveStaging, buildCanvasAgentBackgroundCheckpointInput } from "../agent/canvas-agent-memory";
 import { apiGet } from "@/services/api/request";
 import { imageToDataUrl } from "@/services/image-storage";
 import { useAssetStore } from "@/stores/use-asset-store";
@@ -586,6 +586,7 @@ export function CanvasAssistantPanel({
         let traceCallNo = 0;
         const traceStartedAt = new Date().toISOString();
         const traceCalls = new Map<number, CanvasAgentModelCallTrace>();
+        const traceWriteQueues = new Map<number, Promise<unknown>>();
         try {
             if (!activeSession) commitSessions([session, ...sessionsRef.current], session.id);
             const requestedSkills = requestedCanvasAgentSkills(mode, selectedSkills, session.activeSkills || [], skillOverride);
@@ -647,7 +648,7 @@ export function CanvasAssistantPanel({
                 try {
                     const settings = await apiGet<AdminPublicSettings>("/huabu/api/settings", { _t: Date.now() });
                     const currentAccount = useUserStore.getState();
-                    if (currentAccount.sessionInvalid || !currentAccount.token || (accountUserId ? currentAccount.user?.id !== accountUserId : currentAccount.token !== accountToken)) throw new Error("登录状态已变化，请重新发送消息");
+                    if (currentAccount.sessionInvalid || !currentAccount.token || (accountUserId ? currentAccount.user?.id !== accountUserId : currentAccount.token !== accountToken)) throw new Error("登录状态已失效，请重新登录后再发送");
                     useConfigStore.setState({ publicSettings: settings });
                     currentConfig = getEffectiveConfig();
                 } catch (error) {
@@ -761,6 +762,14 @@ export function CanvasAssistantPanel({
                           })
                     : runCanvasAgent;
             const archiveFallbackById = new Map((session.protocolArchive || []).filter((archive) => archive.storage !== "mysql" && archive.messages.length > 0).map((archive) => [archive.id, archive]));
+            let archiveStagingOverflowWarningShown = false;
+            const pruneArchiveFallback = () => {
+                const before = archiveFallbackById.size;
+                const retained = boundCanvasAgentLocalArchiveStaging([...archiveFallbackById.values()], 20);
+                archiveFallbackById.clear();
+                retained.forEach((archive) => archiveFallbackById.set(archive.id, archive));
+                return Math.max(0, before - retained.length);
+            };
             let executionInput: Parameters<typeof runCanvasAgent>[0] = {
                 canvasId,
                 sessionId: session.id,
@@ -780,7 +789,8 @@ export function CanvasAssistantPanel({
                             };
                             traceCalls.set(callNo, entry);
                             if (!token) console.warn("画布 Agent 模型请求记录未保存：登录凭证不可用");
-                            else void saveCanvasAgentModelCallTrace(token, canvasId, entry).catch((error) => console.warn("画布 Agent 模型请求记录写入失败，继续请求模型", error));
+                            else void enqueueCanvasAgentTraceWrite(traceWriteQueues, callNo, () => saveCanvasAgentModelCallTrace(token, canvasId, entry))
+                                .catch((error) => console.warn("画布 Agent 模型请求记录写入失败，继续请求模型", error));
                             return callNo;
                         },
                         finish: async (callNo, patch) => {
@@ -789,16 +799,18 @@ export function CanvasAssistantPanel({
                             if (!previous || !token) return;
                             const next = { ...previous, ...patch };
                             traceCalls.set(callNo, next);
-                            void saveCanvasAgentModelCallTrace(token, canvasId, next).catch((error) => console.warn("画布 Agent 模型响应记录写入失败", error));
+                            void enqueueCanvasAgentTraceWrite(traceWriteQueues, callNo, () => saveCanvasAgentModelCallTrace(token, canvasId, next))
+                                .catch((error) => console.warn("画布 Agent 模型响应记录写入失败", error));
                         },
                         recordToolResults: async (callNo, results) => {
                             const previous = traceCalls.get(callNo);
                             const token = useUserStore.getState().token;
                             if (!previous || !token) return;
-                            const toolResults = boundCanvasAgentJson(results, 48 * 1024);
+                            const toolResults = boundCanvasAgentToolResults(results, 48 * 1024);
                             const next = { ...previous, toolResults };
                             traceCalls.set(callNo, next);
-                            void saveCanvasAgentModelCallTrace(token, canvasId, next).catch((error) => console.warn("画布 Agent 工具结果记录写入失败，继续执行", error));
+                            void enqueueCanvasAgentTraceWrite(traceWriteQueues, callNo, () => saveCanvasAgentModelCallTrace(token, canvasId, next))
+                                .catch((error) => console.warn("画布 Agent 工具结果记录写入失败，继续执行", error));
                         },
                     },
                 } : {}),
@@ -812,12 +824,18 @@ export function CanvasAssistantPanel({
                         if (!token) throw new Error("登录状态已失效，Agent历史归档未写入，请重新登录后重试");
                         archives.forEach((archive) => { if (archive.storage !== "mysql" && archive.messages.length > 0) archiveFallbackById.set(archive.id, archive); });
                         try {
-                            const stored = await saveCanvasAgentArchives(token, canvasId, session.id, archives);
-                            for (const archive of [...archiveFallbackById.values()].sort((left, right) => left.archivedAt.localeCompare(right.archivedAt)).slice(0, Math.max(0, archiveFallbackById.size - 20))) archiveFallbackById.delete(archive.id);
+                            const stored = await saveCanvasAgentArchives(token, canvasId, session.id, [...archiveFallbackById.values()]);
+                            for (const archive of stored) if (archive.storage === "mysql") archiveFallbackById.delete(archive.id);
+                            pruneArchiveFallback();
                             return stored;
                         } catch (error) {
                             if (!canFallbackToLocalCanvasAgentArchive(error)) throw error;
-                            return [...archiveFallbackById.values()].sort((left, right) => left.archivedAt.localeCompare(right.archivedAt)).slice(-20);
+                            const evicted = pruneArchiveFallback();
+                            if (evicted > 0 && !archiveStagingOverflowWarningShown) {
+                                archiveStagingOverflowWarningShown = true;
+                                void appMessage.warning("历史归档接口不可用，本地暂存最多保留最近 20 轮，超出的较早记录无法补传。");
+                            }
+                            return [...archiveFallbackById.values()];
                         }
                     },
                     searchArchives: async (query: string, maxRounds: number) => {
@@ -825,7 +843,8 @@ export function CanvasAssistantPanel({
                         if (!token) throw new Error("登录状态已失效，无法读取Agent历史归档，请重新登录");
                         try {
                             const results = await searchCanvasAgentArchives(token, canvasId, session.id, query, maxRounds);
-                            results.forEach((archive) => archiveFallbackById.set(archive.id, archive));
+                            results.forEach((archive) => { if (archive.storage !== "mysql" && archive.messages.length > 0) archiveFallbackById.set(archive.id, archive); });
+                            pruneArchiveFallback();
                             return results;
                         } catch (error) {
                             if (!canFallbackToLocalCanvasAgentArchive(error)) throw error;

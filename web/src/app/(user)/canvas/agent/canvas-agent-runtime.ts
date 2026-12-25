@@ -29,6 +29,7 @@ import { seedCanvasAgentReferenceArguments } from "./canvas-agent-reference-guar
 import { dispatchCanvasAgentTool } from "./canvas-agent-tool-dispatcher";
 import {
     compactCanvasAgentHistory,
+    canvasAgentToolReceiptForCheckpoint,
     calibrateCanvasAgentTokenEstimate,
     estimateCanvasAgentInputBreakdown,
     estimateCanvasAgentInputTokens,
@@ -221,10 +222,7 @@ export async function runCanvasAgent(input: RunCanvasAgentInput): Promise<RunCan
         return true;
     };
 
-    // Compact old completed rounds to the request-specific history budget before any
-    // provider call; waiting for 82% of a multi-million-token window sends too much history.
     input.onEvent?.({ status: "thinking", label: "正在准备本轮对话" });
-    await compactHistory("初始历史预算整理", false, false);
 
     for (let step = 0; step < maxSteps; step++) {
         throwIfAborted(input.signal);
@@ -256,6 +254,7 @@ export async function runCanvasAgent(input: RunCanvasAgentInput): Promise<RunCan
         const routingText = state.phase !== requestPhase ? "继续" : userText;
         const requestKind = classifyCanvasAgentRequest(state.phase, userText, context);
         currentRequestKind = requestKind;
+        await compactHistory("本轮工具结果与历史预算整理", false, false);
         const requestGroups = canvasAgentInitialToolGroups(requestKind, state.phase, userText, context);
         expandedToolGroups.forEach((group) => requestGroups.add(group));
         const agentTools = canvasAgentToolsForRequest(requestGroups, { skillFileToolAvailable });
@@ -328,11 +327,15 @@ export async function runCanvasAgent(input: RunCanvasAgentInput): Promise<RunCan
                 turn = await requestTurn();
                 break;
             } catch (error) {
-                if (!isCanvasAgentContextLimitError(error) || requestRetries >= 8) throw error;
+                if (!isCanvasAgentContextLimitError(error)) throw error;
                 if (archiveRecallMessages.length) {
-                    requestRetries += 1;
-                    continue;
+                    archiveRecallMessages = [];
+                    if (requestRetries < 8) {
+                        requestRetries += 1;
+                        continue;
+                    }
                 }
+                if (requestRetries >= 8) throw canvasAgentContextLimitError(estimateCurrentRequest(), budget.inputBudget);
                 const before = estimateCurrentRequest();
                 const compacted = await compactHistory("模型容量恢复", true);
                 if (compacted && estimateCurrentRequest() < before) {
@@ -341,7 +344,7 @@ export async function runCanvasAgent(input: RunCanvasAgentInput): Promise<RunCan
                     includeCanvasSnapshot = false;
                     systemPrompt = buildCanvasAgentSkillPrompt(state.phase, routingText, context, activeSkillContents, contextCheckpoint, skillFileToolAvailable, h3RulesLoaded, input.automaticCreativeMethods !== false, { ...promptOptions, includeCanvasSnapshot: false });
                 } else {
-                    throw error;
+                    throw canvasAgentContextLimitError(estimateCurrentRequest(), budget.inputBudget);
                 }
                 requestRetries += 1;
             }
@@ -887,21 +890,42 @@ function historyBudgetForKind(requestKind: string) {
 function deterministicCheckpoint(previous: string | undefined, messages: CanvasAgentProtocolMessage[]) {
     const recentMessages = messages.slice(-24);
     const lines = recentMessages.map(message => {
-        if (message.role === "user") return "用户要求：" + checkpointExcerpt(typeof message.content === "string" ? message.content : message.content.filter(part => part.type === "text").map(part => part.text).join(" "), 900);
+        if (message.role === "user") {
+            const content = typeof message.content === "string" ? message.content : message.content.filter(part => part.type === "text").map(part => part.text).join(" ");
+            if (content.startsWith("工具执行结果（只可依据这些真实结果继续）：\n")) {
+                try {
+                    const results = JSON.parse(content.slice("工具执行结果（只可依据这些真实结果继续）：\n".length));
+                    if (Array.isArray(results)) return "工具回执：" + results.slice(0, 16).map(item => canvasAgentToolReceiptForCheckpoint(String(item?.tool || "tool"), JSON.stringify(item?.result ?? item))).join("；");
+                } catch {
+                    return "工具回执：" + checkpointExcerpt(content, 900);
+                }
+            }
+            return "用户要求：" + checkpointExcerpt(content, 900);
+        }
         if (message.role === "assistant") {
             const calls = (message.toolCalls || []).map(call => call.name + " " + JSON.stringify(call.arguments)).join("；");
             return [message.content ? "Agent回复：" + checkpointExcerpt(message.content, 500) : "", calls ? "调用：" + checkpointExcerpt(calls, 700) : ""].filter(Boolean).join(" ");
         }
-        if (message.role === "tool") return "工具结果 " + message.name + "：" + checkpointExcerpt(message.content, 500);
+        if (message.role === "tool") return "工具结果 " + canvasAgentToolReceiptForCheckpoint(message.name, message.content);
         return "";
     }).filter(Boolean);
-    const body = [previous ? "既有检查点（只作线索）：\n" + checkpointExcerpt(previous, 2400) : "", "近期历史摘要（更早内容保存在可检索归档中）：\n" + lines.join("\n")].filter(Boolean).join("\n\n");
+    const decisionLines = lines.filter(line => line.includes("【用户选择依据】")).slice(-4).map(line => checkpointExcerpt(line, 720));
+    const recentLines = lines.filter(line => !line.includes("【用户选择依据】"));
+    const body = [
+        previous ? "既有检查点（只作线索）：\n" + checkpointExcerpt(previous, 2400) : "",
+        decisionLines.length ? "近期明确选择：\n" + decisionLines.join("\n") : "",
+        recentLines.length ? "近期历史摘要（更早内容保存在可检索归档中）：\n" + recentLines.join("\n") : "",
+    ].filter(Boolean).join("\n\n");
     return checkpointExcerpt(body, 9000);
 }
 
 function checkpointExcerpt(value: string, max: number) {
     const normalized = value.replace(/\s+/g, " ").trim();
     return normalized.length <= max ? normalized : normalized.slice(0, max) + "…";
+}
+
+function canvasAgentContextLimitError(estimatedInputTokens: number, availableInputTokens: number) {
+    return new Error(`模型仍拒绝本次输入。运行时已尝试压缩可处理的历史、移除可选归档召回和画布概况。当前输入估算约 ${Math.ceil(estimatedInputTokens).toLocaleString("en-US")} Token，可用预算约 ${Math.floor(availableInputTokens).toLocaleString("en-US")} Token。当前用户输入和未完成工具调用/结果会被保留，请缩短本轮内容或分步处理后重试。`);
 }
 
 function userRequestedReadOnly(userText: string) {

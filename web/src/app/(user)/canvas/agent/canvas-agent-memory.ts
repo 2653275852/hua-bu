@@ -4,6 +4,8 @@ import type { CanvasAgentArchivedRound, CanvasAgentProtocolMessage } from "../ty
 import type { CanvasAgentToolDefinition } from "./canvas-agent-tools";
 
 const MAX_RECENT_PROTOCOL_TOKENS = 64_000;
+const MAX_RECENT_INTERACTION_ROUNDS = 6;
+const MAX_INLINE_TOOL_RESULT_CHARS = 6_000;
 const MAX_COMPACTED_CONTEXT_TOKENS = 16_000;
 const MAX_ARCHIVE_EVIDENCE_CHARS = 5_000;
 // 归档属于画布项目数据的一部分，必须有界，否则每次自动保存都会携带越来越大的 chatSessions。
@@ -112,6 +114,16 @@ export function canvasAgentArchiveRecallQuery(query: string) {
     return excerptPreservingEdges(query.trim(), MAX_ARCHIVE_RECALL_QUERY_CHARS);
 }
 
+export function boundCanvasAgentLocalArchiveStaging(archives: CanvasAgentArchivedRound[], limit = MAX_HOT_ARCHIVE_ROUNDS) {
+    if (limit <= 0) return [] as CanvasAgentArchivedRound[];
+    const byId = new Map<string, CanvasAgentArchivedRound>();
+    for (const archive of archives) {
+        if (archive.storage === "mysql" || !archive.messages.length) continue;
+        byId.set(archive.id, archive);
+    }
+    return [...byId.values()].sort((left, right) => left.archivedAt.localeCompare(right.archivedAt)).slice(-Math.max(0, limit));
+}
+
 export async function loadRelevantCanvasAgentArchive(
     query: string,
     tokenBudget: number,
@@ -177,53 +189,76 @@ function estimateCanvasAgentProtocolTokens(messages: CanvasAgentProtocolMessage[
 }
 
 export async function compactCanvasAgentHistory(input: CompactCanvasAgentHistoryInput) {
-    // 只压缩超出近期预算的已完成轮次；最新轮次和其中的工具调用/结果必须原样保留。
-    const { fixedMessages, completedRounds, unfinishedRound } = groupProtocolMessages(input.protocolMessages);
-    const keptRounds: CanvasAgentProtocolMessage[][] = [];
-    const compactedRounds: CanvasAgentProtocolMessage[][] = [];
-    let recentTokens = 0;
-
-    for (let index = completedRounds.length - 1; index >= 0; index -= 1) {
-        const round = completedRounds[index];
-        const roundTokens = estimateCanvasAgentProtocolTokens(round);
-        if (!compactedRounds.length && recentTokens + roundTokens <= (input.recentTokenBudget ?? MAX_RECENT_PROTOCOL_TOKENS)) {
-            keptRounds.unshift(round);
-            recentTokens += roundTokens;
-        } else {
-            compactedRounds.unshift(round);
-        }
+    const sourceGroups = groupProtocolMessages(input.protocolMessages);
+    const compactedToolMessages = compactCanvasAgentToolResults(input.protocolMessages);
+    const { fixedMessages, completedRounds, unfinishedRound } = groupProtocolMessages(compactedToolMessages);
+    const protectedDecision = findRecentOptionSelection(completedRounds, unfinishedRound);
+    const allRounds = [...completedRounds, ...(unfinishedRound.length ? [unfinishedRound] : [])];
+    const recentTokenBudget = input.recentTokenBudget ?? MAX_RECENT_PROTOCOL_TOKENS;
+    const initialWindowSize = Math.min(MAX_RECENT_INTERACTION_ROUNDS, allRounds.length);
+    let decisionArchiveEntry: CanvasAgentArchivedRound | undefined;
+    if (protectedDecision && windowTokens(allRounds, initialWindowSize) > recentTokenBudget) {
+        const sourceOptionRound = sourceGroups.completedRounds[protectedDecision.optionRoundIndex];
+        const sourceSelectionRound = sourceGroups.completedRounds[protectedDecision.optionRoundIndex + 1] || sourceGroups.unfinishedRound;
+        decisionArchiveEntry = buildCanvasAgentArchiveEntry([...sourceOptionRound, ...sourceSelectionRound], "archive-" + Date.now() + "-decision-" + (++archiveSequence));
+        const compactedOption = compactOptionSelectionRound(completedRounds[protectedDecision.optionRoundIndex], protectedDecision.mappings, protectedDecision.selectedLabel);
+        completedRounds[protectedDecision.optionRoundIndex] = compactedOption;
+        allRounds[protectedDecision.optionRoundIndex] = compactedOption;
     }
+    let windowSize = initialWindowSize;
+    if (windowSize > 3 && windowTokens(allRounds, windowSize) > recentTokenBudget) windowSize = 3;
+    if (windowSize > 2 && windowTokens(allRounds, windowSize) > recentTokenBudget) windowSize = 2;
+    if (protectedDecision && protectedDecision.optionRoundIndex < allRounds.length - windowSize && windowSize > 2) windowSize -= 1;
 
-    if (input.force && !compactedRounds.length && keptRounds.length) compactedRounds.push(keptRounds.shift()!);
+    const selectedRounds = new Set(allRounds.slice(-windowSize));
+    if (protectedDecision) selectedRounds.add(completedRounds[protectedDecision.optionRoundIndex]);
+    const keptRounds = completedRounds.filter(round => selectedRounds.has(round));
+    const compactedRounds = completedRounds.filter(round => !selectedRounds.has(round));
+
+    if (input.force && !compactedRounds.length && keptRounds.length) {
+        const removableIndex = keptRounds.findIndex(round => completedRounds.indexOf(round) !== protectedDecision?.optionRoundIndex);
+        if (removableIndex >= 0) compactedRounds.push(keptRounds.splice(removableIndex, 1)[0]);
+    }
     const compactCurrentRound = input.force
         && !compactedRounds.length
         && unfinishedRound.length > 0
-        && (input.forceCurrentRound || estimateCanvasAgentProtocolTokens(unfinishedRound) > (input.recentTokenBudget ?? MAX_RECENT_PROTOCOL_TOKENS))
+        && !protectedDecision
+        && (input.forceCurrentRound || estimateCanvasAgentProtocolTokens(unfinishedRound) > recentTokenBudget)
         && hasOnlySettledToolCalls(unfinishedRound);
-    const messagesToCompact = [...compactedRounds.flat(), ...(compactCurrentRound ? unfinishedRound : [])];
+    const compactedDecisionNotes = findOptionSelectionPairs(allRounds)
+        .filter(pair => compactedRounds.includes(completedRounds[pair.optionRoundIndex]))
+        .map(pair => ({ role: "user" as const, content: optionSelectionCheckpointNote(pair) }));
+    const messagesToCompact = [...compactedRounds.flat(), ...(compactCurrentRound ? unfinishedRound : []), ...compactedDecisionNotes];
     if (!messagesToCompact.length) {
-        const boundedArchive = boundCanvasAgentArchive(input.protocolArchive || []);
+        const archive = boundCanvasAgentArchive([...(input.protocolArchive || []), ...(decisionArchiveEntry ? [decisionArchiveEntry] : [])]);
         return {
-            compacted: false,
+            compacted: compactedToolMessages !== input.protocolMessages || Boolean(decisionArchiveEntry),
             contextCheckpoint: input.contextCheckpoint,
-            protocolMessages: input.protocolMessages,
-            protocolArchive: boundedArchive.length ? boundedArchive : undefined,
+            protocolMessages: [...fixedMessages, ...keptRounds.flat(), ...unfinishedRound],
+            archiveEntriesToStore: decisionArchiveEntry ? [decisionArchiveEntry] : undefined,
+            protocolArchive: archive.length ? archive : undefined,
         };
     }
 
     let checkpoint = await input.createCheckpoint(input.contextCheckpoint, messagesToCompact);
     if (!checkpoint.trim()) checkpoint = await input.createCheckpoint(input.contextCheckpoint, messagesToCompact);
     if (!checkpoint.trim()) {
-        const boundedArchive = boundCanvasAgentArchive(input.protocolArchive || []);
+        const archive = boundCanvasAgentArchive([...(input.protocolArchive || []), ...(decisionArchiveEntry ? [decisionArchiveEntry] : [])]);
         return {
-            compacted: false,
+            compacted: compactedToolMessages !== input.protocolMessages || Boolean(decisionArchiveEntry),
             contextCheckpoint: input.contextCheckpoint,
-            protocolMessages: input.protocolMessages,
-            protocolArchive: boundedArchive.length ? boundedArchive : undefined,
+            protocolMessages: [...fixedMessages, ...completedRounds.flat(), ...unfinishedRound],
+            archiveEntriesToStore: decisionArchiveEntry ? [decisionArchiveEntry] : undefined,
+            protocolArchive: archive.length ? archive : undefined,
         };
     }
-    const archiveMessages = messagesToCompact.map(sanitizeArchivedMessage);
-    const archiveEntriesToStore = splitArchivedRounds(compactedRounds, compactCurrentRound ? unfinishedRound : [], archiveMessages);
+    const sourceCompactedRounds = compactedRounds.map(round => sourceGroups.completedRounds[completedRounds.indexOf(round)] || round);
+    const sourceCurrentRound = compactCurrentRound ? sourceGroups.unfinishedRound : [];
+    const archiveMessages = [...sourceCompactedRounds.flat(), ...sourceCurrentRound].map(sanitizeArchivedMessage);
+    const archiveEntriesToStore = [
+        ...splitArchivedRounds(sourceCompactedRounds, sourceCurrentRound, archiveMessages),
+        ...(decisionArchiveEntry ? [decisionArchiveEntry] : []),
+    ];
     const compactedCurrentRound = compactCurrentRound
         ? [{ role: "user" as const, content: "【本轮原始内容已保存在会话历史归档】\n以下为本轮自动整理摘要，请按用户原始目标继续；需要精确细节时依据当前画布或相关历史归档重新读取。\n" + truncateToEstimatedTokens(checkpoint.trim(), Math.min(6000, input.currentRoundSummaryTokenBudget ?? input.recentTokenBudget ?? MAX_RECENT_PROTOCOL_TOKENS)) }]
         : [];
@@ -234,6 +269,146 @@ export async function compactCanvasAgentHistory(input: CompactCanvasAgentHistory
         archiveEntriesToStore,
         protocolArchive: boundCanvasAgentArchive([...(input.protocolArchive || []), ...archiveEntriesToStore]),
     };
+}
+
+function compactCanvasAgentToolResults(messages: CanvasAgentProtocolMessage[]) {
+    const calls = new Set(messages.flatMap(message => message.role === "assistant" ? (message.toolCalls || []).map(call => call.id) : []));
+    const results = new Set(messages.flatMap(message => message.role === "tool" ? [message.toolCallId] : []));
+    let changed = false;
+    const compacted = messages.map(message => {
+        if (message.role === "user") {
+            const prefix = "工具执行结果（只可依据这些真实结果继续）：\n";
+            if (typeof message.content !== "string" || !message.content.startsWith(prefix) || message.content.length <= MAX_INLINE_TOOL_RESULT_CHARS) return message;
+            const content = compactToolFallbackContent(message.content.slice(prefix.length));
+            if (!content) return message;
+            changed = true;
+            return { ...message, content: prefix + content };
+        }
+        if (message.role !== "tool" || !calls.has(message.toolCallId) || !results.has(message.toolCallId) || message.content.length <= MAX_INLINE_TOOL_RESULT_CHARS) return message;
+        const content = compactToolResultContent(message.content);
+        if (content === message.content) return message;
+        changed = true;
+        return { ...message, content };
+    });
+    return changed ? compacted : messages;
+}
+
+function compactToolFallbackContent(content: string) {
+    try {
+        const values = JSON.parse(content);
+        if (!Array.isArray(values)) return undefined;
+        return JSON.stringify(values.map(value => {
+            if (!value || typeof value !== "object") return value;
+            const item = value as Record<string, unknown>;
+            if (typeof item.result === "string" && item.result.length > MAX_INLINE_TOOL_RESULT_CHARS) return { ...item, result: { excerpt: compactToolResultContent(item.result) } };
+            const serialized = JSON.stringify(item.result);
+            if (serialized.length <= MAX_INLINE_TOOL_RESULT_CHARS) return item;
+            const compacted = compactToolResultContent(serialized);
+            try {
+                return { ...item, result: JSON.parse(compacted) };
+            } catch {
+                return { ...item, result: { excerpt: compacted } };
+            }
+        }));
+    } catch {
+        return undefined;
+    }
+}
+
+function compactToolResultContent(content: string) {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(content);
+    } catch {
+        return excerptPreservingEdges(content, MAX_INLINE_TOOL_RESULT_CHARS);
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return excerptPreservingEdges(content, MAX_INLINE_TOOL_RESULT_CHARS);
+    const compact = compactStructuredToolValue(parsed, 0, "result");
+    const serialized = JSON.stringify(compact);
+    if (serialized.length <= MAX_INLINE_TOOL_RESULT_CHARS) return serialized;
+    const value = parsed as Record<string, unknown>;
+    const receipt = Object.fromEntries(["ok", "code", "errorCode", "stage", "status", "submitted", "nodeId", "nodeIds", "taskId", "taskIds", "textOffset", "nextTextOffset", "textLength", "contentVersion", "revision", "total", "count", "scanComplete"].filter(key => key in value).map(key => [key, value[key]]));
+    const excerptBudget = Math.max(256, MAX_INLINE_TOOL_RESULT_CHARS - JSON.stringify(receipt).length - 80);
+    return JSON.stringify({ ...receipt, compacted: true, excerpt: excerptPreservingEdges(serialized, excerptBudget) });
+}
+
+function compactStructuredToolValue(value: unknown, depth: number, key: string): unknown {
+    if (typeof value === "string") {
+        const limit = /^(?:text|prompt|content)$/i.test(key) ? 2_400 : /^(?:message|error|summary|matchedExcerpt|excerpt|instruction)$/i.test(key) ? 700 : 220;
+        return value.length > limit ? excerptPreservingEdges(value, limit) : value;
+    }
+    if (!value || typeof value !== "object") return value;
+    if (Array.isArray(value)) {
+        const limit = depth <= 1 ? 20 : depth <= 3 ? 12 : 6;
+        const items = value.slice(0, limit).map(item => compactStructuredToolValue(item, depth + 1, key));
+        return value.length > limit ? [...items, { omittedCount: value.length - limit }] : items;
+    }
+    if (depth >= 5) return "[nested result omitted]";
+    const record = value as Record<string, unknown>;
+    const preferred = ["ok", "code", "errorCode", "stage", "status", "submitted", "id", "nodeId", "nodeIds", "taskId", "taskIds", "title", "type", "name", "kind", "summary", "text", "textOffset", "nextTextOffset", "textLength", "contentVersion", "revision"];
+    const keys = [...preferred.filter(name => name in record), ...Object.keys(record).filter(name => !preferred.includes(name))];
+    const limit = depth === 0 ? 48 : depth <= 2 ? 32 : 20;
+    const compact: Record<string, unknown> = {};
+    for (const name of keys.slice(0, limit)) compact[name] = compactStructuredToolValue(record[name], depth + 1, name);
+    if (keys.length > limit) compact._omittedFields = keys.length - limit;
+    return compact;
+}
+
+function findRecentOptionSelection(completedRounds: CanvasAgentProtocolMessage[][], unfinishedRound: CanvasAgentProtocolMessage[]) {
+    const rounds = [...completedRounds, ...(unfinishedRound.length ? [unfinishedRound] : [])];
+    const index = rounds.length - 2;
+    if (index < 0) return undefined;
+    return parseOptionSelection(rounds[index], rounds[index + 1], index);
+}
+
+function findOptionSelectionPairs(rounds: CanvasAgentProtocolMessage[][]) {
+    const pairs = [];
+    for (let index = 0; index < rounds.length - 1; index += 1) {
+        const pair = parseOptionSelection(rounds[index], rounds[index + 1], index);
+        if (pair) pairs.push(pair);
+    }
+    return pairs;
+}
+
+function parseOptionSelection(optionRound: CanvasAgentProtocolMessage[], selectionRound: CanvasAgentProtocolMessage[], optionRoundIndex: number) {
+    const assistantText = optionRound.filter((message): message is Extract<CanvasAgentProtocolMessage, { role: "assistant" }> => message.role === "assistant").map(message => message.content || "").join("\n");
+    const userText = selectionRound.filter((message): message is Extract<CanvasAgentProtocolMessage, { role: "user" | "system" }> => message.role === "user").map(message => textContent(message.content)).join(" ").trim();
+    if (!assistantText || userText.length > 24) return undefined;
+    const optionPattern = /(?:^|\n)\s*(?:选项\s*)?([1-9]\d?)[.、:：)]\s*/g;
+    const optionLines = [...assistantText.matchAll(optionPattern)];
+    const promptMatch = /(?:请选择|请回复|回复|选一个|选择(?:方案|选项|数字))/u.exec(assistantText);
+    if (optionLines.length < 2 || !promptMatch) return undefined;
+    const selected = /^(?:(?:我)?(?:选择|选)(?:了)?|第)?\s*([1-9]\d?)(?:个|项)?[。.!！]?$/u.exec(userText);
+    if (!selected || !optionLines.some(match => match[1] === selected[1])) return undefined;
+    const promptIndex = promptMatch.index;
+    const mappings = optionLines.map((match, optionIndex) => {
+        const start = (match.index || 0) + match[0].length;
+        const nextOptionIndex = optionLines[optionIndex + 1]?.index ?? assistantText.length;
+        const end = Math.min(nextOptionIndex, promptIndex > start ? promptIndex : assistantText.length);
+        return `${match[1]} -> ${excerptPreservingEdges(assistantText.slice(start, end).trim(), 640)}`;
+    });
+    return { optionRoundIndex, mappings, selectedLabel: selected[1] };
+}
+
+function optionSelectionCheckpointNote(pair: { mappings: string[]; selectedLabel: string }) {
+    const mappings = pair.mappings.map(mapping => {
+        const separator = mapping.indexOf(" -> ");
+        if (separator < 0) return mapping;
+        return mapping.slice(0, separator) + " -> " + excerptPreservingEdges(mapping.slice(separator + 4), 180);
+    }).join("；");
+    return `【用户选择依据】${mappings}。用户选择：${pair.selectedLabel}。`;
+}
+
+function compactOptionSelectionRound(round: CanvasAgentProtocolMessage[], mappings: string[], selectedLabel: string) {
+    const note = `【用户选择依据】${mappings.join("；")}。用户选择：${selectedLabel}。`;
+    return round.map(message => {
+        if (message.role !== "assistant" || !message.content || !/(?:^|\n)\s*(?:选项\s*)?[1-9]\d?[.、:：)]/u.test(message.content) || !/(?:请选择|请回复|回复|选一个|选择(?:方案|选项|数字))/u.test(message.content)) return message;
+        return { ...message, content: note };
+    });
+}
+
+function windowTokens(rounds: CanvasAgentProtocolMessage[][], count: number) {
+    return rounds.slice(-count).reduce((total, round) => total + estimateCanvasAgentProtocolTokens(round), 0);
 }
 
 /**
@@ -320,6 +495,37 @@ export function serializeCanvasAgentMessagesForCheckpoint(messages: CanvasAgentP
         if (message.role === "tool") return { role: message.role, name: message.name, content: message.content };
         return { role: message.role, content: textContent(message.content) };
     });
+}
+
+export function canvasAgentToolReceiptForCheckpoint(toolName: string, content: string) {
+    let value: unknown;
+    try {
+        value = JSON.parse(content);
+    } catch {
+        return `${toolName}: ${excerptPreservingEdges(content, 500)}`;
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) return `${toolName}: ${excerptPreservingEdges(content, 500)}`;
+    const result = value as Record<string, unknown>;
+    const receipt: Record<string, unknown> = {};
+    for (const key of ["ok", "code", "errorCode", "stage", "status", "submitted", "nodeId", "nodeIds", "taskId", "taskIds", "connectionId", "fromNodeId", "toNodeId", "textOffset", "nextTextOffset", "textLength", "contentVersion", "revision", "total", "scanComplete"]) {
+        if (key in result) receipt[key] = result[key];
+    }
+    if (typeof result.message === "string") receipt.message = excerptPreservingEdges(result.message, 260);
+    if (typeof result.error === "string") receipt.error = excerptPreservingEdges(result.error, 260);
+    if (result.node && typeof result.node === "object") {
+        const node = result.node as Record<string, unknown>;
+        receipt.node = Object.fromEntries(["id", "title", "type", "status", "nextTextOffset", "textLength", "contentVersion", "revision"].filter(key => key in node).map(key => [key, node[key]]));
+    }
+    for (const key of ["items", "nodes", "results"]) {
+        if (!Array.isArray(result[key])) continue;
+        receipt[key] = (result[key] as unknown[]).slice(0, 8).map(item => {
+            if (!item || typeof item !== "object" || Array.isArray(item)) return excerptPreservingEdges(String(item ?? ""), 100);
+            const row = item as Record<string, unknown>;
+            return Object.fromEntries(["id", "nodeId", "taskId", "title", "type", "kind", "name", "status", "hasMedia", "found", "missing", "ambiguous", "matchOffset"].filter(field => field in row).map(field => [field, row[field]]));
+        });
+        if ((result[key] as unknown[]).length > 8) receipt[`${key}Omitted`] = (result[key] as unknown[]).length - 8;
+    }
+    return `${toolName}: ${JSON.stringify(receipt)}`;
 }
 
 function estimateCanvasAgentInputTokensBase(input: CanvasAgentInput) {
