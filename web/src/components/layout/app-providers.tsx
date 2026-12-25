@@ -6,6 +6,7 @@
 
 import type { ReactNode } from "react";
 import { useEffect } from "react";
+import { usePathname } from "next/navigation";
 import { ProConfigProvider } from "@ant-design/pro-components";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
@@ -27,6 +28,8 @@ const queryClient = new QueryClient({
 });
 
 export function AppProviders({ children }: { children: ReactNode }) {
+    const pathname = usePathname();
+    const isolatedStudio = pathname === "/" || pathname === "/studio" || pathname.startsWith("/studio/");
     const theme = useThemeStore((state) => state.theme);
     const dark = theme === "dark";
 
@@ -40,7 +43,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
             <ProConfigProvider dark={dark}>
                 <App>
                     <QueryClientProvider client={queryClient}>
-                        <ClientRootInit>{children}</ClientRootInit>
+                        {isolatedStudio ? children : <ClientRootInit>{children}</ClientRootInit>}
                     </QueryClientProvider>
                 </App>
             </ProConfigProvider>
