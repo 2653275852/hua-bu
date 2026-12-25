@@ -6,6 +6,7 @@
 
 import { ArrowUpRight, ChevronRight, CirclePlay, Film, ScrollText, ShoppingBag, UserRound } from "lucide-react";
 import Link from "next/link";
+import { HomeCreationTools, HomeToolShortcuts } from "./home-creation-tools";
 import { ModelPicker } from "@/components/model-picker";
 import { RecentCanvases, StudioModeSwitch, useStudio } from "@/components/layout/studio-workspace";
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
@@ -210,14 +211,16 @@ export function StudioEntry({scene}: {scene?: "drama" | "marketing"}) {
     };
 
     return (
-        <main className="studio-home h-full overflow-y-auto overflow-x-hidden" data-mode={mode} data-collapsed={collapsed}>
+        <main className="studio-home h-full overflow-y-auto overflow-x-hidden" data-mode={mode} data-collapsed={collapsed} data-entry={scene || "general"}>
             <div className="studio-content">
                 <div className="studio-options">
                     <button type="button" onClick={() => setDemoOpen(true)}><CirclePlay />功能演示</button>
                     {signedIn && <StudioModeSwitch />}
                 </div>
                 <section className="studio-mast">
-                    <h1>{isDrama ? "短剧 Agent" : isMarketing ? "营销广告 Agent" : "从一个想法，推进到可交付作品"}</h1>
+                    {!scene ? <div className="home-creation-heading"><span className="home-creation-brand">和创作 Agent</span>
+                        <nav aria-label="创作类型"><Link prefetch={false} href="/" aria-current="page">创作</Link><Link prefetch={false} href="/drama">短剧</Link><Link prefetch={false} href="/marketing">营销</Link></nav>
+                        <h1>聊聊创作想法</h1></div> : <h1>{isDrama ? "短剧 Agent" : isMarketing ? "营销广告 Agent" : "从一个想法，推进到可交付作品"}</h1>}
                     {scene && <p className="mb-8 text-center text-sm text-muted-foreground">{isDrama ? "从剧本到分镜，让角色与故事在画布中逐步成形" : "添加商品，写下真实卖点，让每次创意都有明确方向"}</p>}
                     {isDrama && <div className="mb-5 flex justify-center gap-3" role="group" aria-label="短剧创作方式">
                         <Button type={scriptMode === "upload" ? "primary" : "default"} onClick={()=>setScriptMode("upload")}>上传 / 粘贴剧本</Button>
@@ -276,15 +279,17 @@ export function StudioEntry({scene}: {scene?: "drama" | "marketing"}) {
                         />
                     </div>
                     </div>
-                    <div className="studio-tasks" hidden={isDrama && scriptMode === "upload"}>
+                    <div className="studio-tasks" hidden={!scene || isDrama && scriptMode === "upload"}>
                         {(isDrama ? TASKS.slice(0,3) : isMarketing ? [TASKS[3], {title:"品牌故事",icon:ShoppingBag,draft:"请先给我两个品牌情绪广告创意方向，品牌与受众是："}, {title:"产品演示",icon:Film,draft:"请设计产品功能演示广告，商品的真实功能与证据是："}] : TASKS).map(({ title, icon: Icon, draft }) => (
                             <button type="button" key={title} onClick={() => insertDraft(draft)}><Icon />{title}</button>
                         ))}
                     </div>
+                    {!scene && <HomeToolShortcuts />}
                     <input ref={uploadInputRef} hidden type="file" accept="image/*,video/*,audio/*" onChange={onUploadInputChange} />
                 </section>
                 <RecentCanvases />
-                <section className="studio-gallery">
+                {!scene && <HomeCreationTools />}
+                <section className="studio-gallery" hidden={!scene}>
                     <div className="studio-section-title">
                         <h2>创作灵感</h2>
                         <Link prefetch={false} href="/prompts">更多案例 <ChevronRight /></Link>

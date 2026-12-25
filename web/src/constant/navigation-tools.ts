@@ -5,9 +5,9 @@
 import { BookOpen, Film, ShoppingBag, ImagePlus, Images, Maximize2, Sparkles, Video } from "lucide-react";
 
 export const navigationTools = [
+    { slug: "", label: "创作首页", icon: Sparkles },
     { slug: "drama", label: "短剧", icon: Film },
     { slug: "marketing", label: "营销广告", icon: ShoppingBag },
-    { slug: "", label: "创作首页", icon: Sparkles },
     {
         slug: "canvas",
         label: "我的画布",
