@@ -78,8 +78,10 @@ export function StudioEntry({scene}: {scene?: "drama" | "marketing"}) {
     const [script, setScript] = useState("");
     const scriptInput = useRef<HTMLInputElement>(null);
     const uploadRole = useRef("");
-    const isDrama = scene === "drama";
-    const isMarketing = scene === "marketing";
+    const [activeScene, setActiveScene] = useState<"drama" | "marketing" | undefined>(scene);
+    const isDrama = activeScene === "drama";
+    const isMarketing = activeScene === "marketing";
+    const [uploads, setUploads] = useState(0);
     const [pendingAssets, setPendingAssets] = useState<PendingAgentAsset[]>([]);
     const [selectedSkills, setSelectedSkills] = useState<CanvasAgentSkillSelection[]>([]);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
@@ -96,6 +98,26 @@ export function StudioEntry({scene}: {scene?: "drama" | "marketing"}) {
     const uploadInputRef = useRef<HTMLInputElement>(null);
     const showcaseRef = useRef<HTMLElement>(null);
     const pendingAssetCountsRef = useRef<Record<InsertAssetPayload["kind"], number>>({ text: 0, image: 0, video: 0, audio: 0 });
+    type EntryDraft = { prompt: string; script: string; scriptMode: "upload" | "create";
+        assets: PendingAgentAsset[]; skills: CanvasAgentSkillSelection[]; config: CanvasAgentConfig; prefix: string };
+    const drafts = useRef<Partial<Record<"general" | "drama" | "marketing", EntryDraft>>>({});
+    const initialConfig = useRef(agentConfig).current;
+    const switchHomeScene = (next: "drama" | "marketing" | undefined) => {
+        if (submitting || uploads || next === activeScene) return;
+        drafts.current[activeScene || "general"] = {prompt,script,scriptMode,assets:pendingAssets,skills:selectedSkills,config:agentConfig,prefix:draftPrefix.current};
+        const draft = drafts.current[next || "general"];
+        setActiveScene(next);
+        setPrompt(draft?.prompt || "");
+        setScript(draft?.script || "");
+        setScriptMode(draft?.scriptMode || "upload");
+        setPendingAssets(draft?.assets || []);
+        setSelectedSkills(draft?.skills || []);
+        setAgentConfig({...draft?.config || initialConfig,sceneId:next});
+        draftPrefix.current = draft?.prefix || "";
+        uploadRole.current = "";
+        setAssetPickerOpen(false);
+    };
+
 
     useEffect(() => {
         const section = showcaseRef.current;
@@ -121,6 +143,7 @@ export function StudioEntry({scene}: {scene?: "drama" | "marketing"}) {
 
     const uploadFile = async (file: File) => {
         const role = uploadRole.current;
+        setUploads(value=>value+1);
         try {
             if (file.type.startsWith("image/")) {
                 const uploaded = await uploadImage(file);
@@ -134,7 +157,7 @@ export function StudioEntry({scene}: {scene?: "drama" | "marketing"}) {
             }
         } catch (error) {
             message.error(error instanceof Error ? error.message : "素材上传失败");
-        }
+        } finally { setUploads(value=>value-1); }
     };
 
     const onUploadInputChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -145,7 +168,7 @@ export function StudioEntry({scene}: {scene?: "drama" | "marketing"}) {
 
     const submit = async (nextPrompt = prompt, referenceIds = pendingAssets.map((asset) => asset.nodeId)) => {
         const text = nextPrompt.trim();
-        if (!text || submitting) return;
+        if (!text || submitting || uploads) return;
         const { token, user, isReady, sessionInvalid } = useUserStore.getState();
         if (!isReady || sessionInvalid || (token && !user?.id)) {
             message.info("账号状态尚未就绪，请稍后再试");
@@ -219,7 +242,9 @@ export function StudioEntry({scene}: {scene?: "drama" | "marketing"}) {
                 </div>
                 <section className="studio-mast">
                     {!scene ? <div className="home-creation-heading"><span className="home-creation-brand">和蜂鸟云图</span>
-                        <nav aria-label="创作类型"><Link prefetch={false} href="/" aria-current="page">创作</Link><Link prefetch={false} href="/drama">短剧</Link><Link prefetch={false} href="/marketing">营销</Link></nav>
+                        <div role="group" aria-label="创作类型">{([undefined,"drama","marketing"] as const).map(value=><button
+                            key={value || "general"} type="button" aria-pressed={activeScene===value} disabled={Boolean(submitting || uploads)}
+                            onClick={()=>switchHomeScene(value)}>{value==="drama"?"短剧":value==="marketing"?"营销":"创作"}</button>)}</div>
                         <h1>聊聊创作想法</h1></div> : <h1>{isDrama ? "短剧 Agent" : isMarketing ? "营销广告 Agent" : "从一个想法，推进到可交付作品"}</h1>}
                     {scene && <p className="mb-8 text-center text-sm text-muted-foreground">{isDrama ? "从剧本到分镜，让角色与故事在画布中逐步成形" : "添加商品，写下真实卖点，让每次创意都有明确方向"}</p>}
                     {isDrama && <div className="mb-5 flex justify-center gap-3" role="group" aria-label="短剧创作方式">
@@ -231,7 +256,8 @@ export function StudioEntry({scene}: {scene?: "drama" | "marketing"}) {
                             const file=event.target.files?.[0]; event.target.value="";
                             if (!file) return;
                             if (file.size > 1000000) { message.warning("请上传小于 1 MB 的文本剧本"); return; }
-                            try { setScript(await file.text()); } catch { message.error("读取剧本失败，请重试或粘贴文本"); }
+                            setUploads(value=>value+1);
+                            try { setScript(await file.text()); } catch { message.error("读取剧本失败，请重试或粘贴文本"); } finally { setUploads(value=>value-1); }
                         }}/>
                         <Button onClick={()=>scriptInput.current?.click()}>上传文本剧本</Button>
                         <span className="ml-3 text-xs text-muted-foreground">支持 TXT、MD、SRT，也可直接粘贴</span>

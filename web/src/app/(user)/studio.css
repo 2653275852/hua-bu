@@ -194,10 +194,10 @@
 .studio-home[data-entry=general] .studio-mast::before { display: none; }
 .home-creation-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:12px; margin-bottom:24px; }
 .home-creation-brand { font-size:22px; font-family:Georgia, "Songti SC", SimSun, serif; }
-.home-creation-heading nav { display:flex; align-items:center; padding:4px; border-radius:30px; background:var(--studio-nav); }
-.home-creation-heading nav a { padding:7px 20px; border-radius:24px; color:var(--muted-foreground); font-size:14px; }
-.home-creation-heading nav a[aria-current=page] { background:var(--accent); color:var(--foreground); font-weight:600; }
-.home-creation-heading nav a:hover { color:var(--foreground); }
+.home-creation-heading [role=group] { display:flex; align-items:center; padding:4px; border-radius:30px; background:var(--studio-nav); }
+.home-creation-heading [role=group] button { padding:7px 20px; border-radius:24px; color:var(--muted-foreground); font-size:14px; }
+.home-creation-heading [role=group] button[aria-pressed=true] { background:var(--accent); color:var(--foreground); font-weight:600; }
+.home-creation-heading [role=group] button:hover { color:var(--foreground); }
 .studio-home .home-creation-heading h1 { margin:0; font-size:23px; font-weight:500; }
 .studio-home[data-entry=general] .canvas-composer-shell { border-color:transparent; border-radius:26px; padding:23px 20px 18px; }
 .studio-home[data-entry=general] .canvas-composer-shell [role=textbox] { min-height:142px; }
@@ -218,10 +218,13 @@
 @container(max-width:760px) {
  .home-creation-heading { gap:12px; }
  .home-creation-brand { font-size:18px; }
- .home-creation-heading nav a { padding-inline:14px; }
+ .home-creation-heading [role=group] button { padding-inline:14px; }
  .studio-home .home-creation-heading h1 { font-size:18px; }
  .home-feature-cards { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
  .home-tool-shortcuts { grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-top:20px; }
  .studio-home[data-entry=general] .canvas-composer-shell { padding:18px 12px 14px; }
  .studio-home[data-entry=general] .studio-mast { padding-block:24px 30px; }
 }
+
+.home-creation-heading [role=group] button { cursor: pointer; }
+.home-creation-heading [role=group] button:disabled { cursor: wait; opacity: .6; }
