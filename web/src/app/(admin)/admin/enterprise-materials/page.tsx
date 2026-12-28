@@ -42,7 +42,7 @@ export default function EnterpriseMaterialsPage() {
     useEffect(() => {
         if (!token) return;
         void fetchAdminSettings(token).then((settings) => {
-            const choices = settings.private.channels.filter((channel) => channel.enabled).flatMap((channel) => channel.models.filter((model) => channel.modelImageInputs?.[model] === true).map((model) => ({
+            const choices = settings.private.channels.filter((channel) => channel.enabled).flatMap((channel) => channel.models.map((model) => ({
                 value: `${channel.id}::${model}`,
                 label: `${model} · ${channel.name}`,
             })));
@@ -137,7 +137,7 @@ export default function EnterpriseMaterialsPage() {
             <Typography.Paragraph type="secondary">此库只保存管理员上传的企业图片和视频。个人生成结果留在个人空间，不会进入企业库或被企业素材检索使用。</Typography.Paragraph>
             <Flex wrap="wrap" gap={12} align="center">
                 <Input.Search value={keyword} onChange={(event) => setKeyword(event.target.value)} onSearch={setKeyword} allowClear placeholder="搜索素材描述或标题" style={{ width: 280 }} />
-                <Select value={modelValue} onChange={setModelValue} options={modelChoices} placeholder="选择图片 / 视频理解模型" style={{ minWidth: 320 }} showSearch optionFilterProp="label" />
+                <Select value={modelValue} onChange={setModelValue} options={modelChoices} placeholder="选择支持图片 / 视频输入的理解模型" style={{ minWidth: 320 }} showSearch optionFilterProp="label" />
                 <Button icon={<ReloadOutlined />} onClick={() => void load()}>刷新</Button>
             </Flex>
         </Card>
