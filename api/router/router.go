@@ -214,6 +214,17 @@ func New() *gin.Engine {
 	admin.DELETE("/assets/:id", func(c *gin.Context) {
 		handler.AdminDeleteAsset(c.Writer, c.Request, c.Param("id"))
 	})
+	admin.GET("/enterprise-materials", gin.WrapF(handler.AdminEnterpriseMaterials))
+	admin.POST("/enterprise-materials/upload", gin.WrapF(handler.AdminUploadEnterpriseMaterials))
+	admin.POST("/enterprise-materials/:id/analyze", func(c *gin.Context) {
+		handler.AdminAnalyzeEnterpriseMaterial(c.Writer, c.Request, c.Param("id"))
+	})
+	admin.POST("/enterprise-materials/:id/review", func(c *gin.Context) {
+		handler.AdminReviewEnterpriseMaterial(c.Writer, c.Request, c.Param("id"))
+	})
+	admin.DELETE("/enterprise-materials/:id", func(c *gin.Context) {
+		handler.AdminDeleteEnterpriseMaterial(c.Writer, c.Request, c.Param("id"))
+	})
 
 	router.NoRoute(middleware.NotFoundJSON)
 

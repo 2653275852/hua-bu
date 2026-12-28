@@ -89,6 +89,7 @@ func DB() (*gorm.DB, error) {
 			&model.AgentSkill{},
 			&model.AgentSkillFile{},
 			&model.Asset{},
+			&model.EnterpriseMaterial{},
 			&model.Setting{},
 			&model.CreativeWorkflow{},
 			&model.UserConfig{},

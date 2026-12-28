@@ -137,6 +137,53 @@ export type AdminAssetListResponse = {
     total: number;
 };
 
+export type EnterpriseMaterial = {
+    id: string;
+    title: string;
+    type: "image" | "video";
+    source: "enterprise_upload";
+    url: string;
+    storageKey: string;
+    mimeType: string;
+    bytes: number;
+    coverUrl: string;
+    description: string;
+    tags: string[];
+    category: string;
+    analysisStatus: "pending" | "processing" | "completed" | "failed" | "reviewed";
+    analysisError?: string;
+    suggestedDescription?: string;
+    suggestedTags: string[];
+    suggestedCategory?: string;
+    analysisModel?: string;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type EnterpriseMaterialListResponse = { items: EnterpriseMaterial[]; tags: string[]; categories: string[]; total: number };
+
+export async function fetchEnterpriseMaterials(token: string, query: AdminAssetQuery = {}) {
+    return apiGet<EnterpriseMaterialListResponse>("/huabu/api/admin/enterprise-materials", compactApiParams(query), token);
+}
+
+export async function uploadEnterpriseMaterials(token: string, files: File[]) {
+    const body = new FormData();
+    files.forEach((file) => body.append("files", file, file.name));
+    return apiPost<{ items: EnterpriseMaterial[]; failed: { filename: string; reason: string }[]; uploaded: number; failedCount: number }>("/huabu/api/admin/enterprise-materials/upload", body, token, { timeoutMs: 10 * 60 * 1000 });
+}
+
+export async function analyzeEnterpriseMaterial(token: string, id: string, model: string, channelId: string) {
+    return apiPost<EnterpriseMaterial>(`/huabu/api/admin/enterprise-materials/${encodeURIComponent(id)}/analyze`, { model, channelId }, token, { timeoutMs: 10 * 60 * 1000 });
+}
+
+export async function reviewEnterpriseMaterial(token: string, id: string, input: Pick<EnterpriseMaterial, "description" | "tags" | "category">) {
+    return apiPost<EnterpriseMaterial>(`/huabu/api/admin/enterprise-materials/${encodeURIComponent(id)}/review`, input, token);
+}
+
+export async function deleteEnterpriseMaterial(token: string, id: string) {
+    return apiDelete<boolean>(`/huabu/api/admin/enterprise-materials/${encodeURIComponent(id)}`, token);
+}
+
 export async function fetchAdminPrompts(token: string, query: AdminPromptQuery = {}) {
     return apiGet<PromptListResponse>("/huabu/api/admin/prompts", compactApiParams(query), token);
 }

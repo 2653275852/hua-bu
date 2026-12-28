@@ -6,6 +6,7 @@ type AssetType string
 const (
 	AssetTypeText  AssetType = "text"
 	AssetTypeImage AssetType = "image"
+	AssetTypeVideo AssetType = "video"
 )
 
 // Asset 表示素材库中的文字内容或图片引用；CoverURL 用于列表预览，不替代图片原地址 URL。

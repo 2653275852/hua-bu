@@ -44,13 +44,14 @@ export async function apiGet<T>(url: string, params?: ApiParams, token?: string,
 }
 
 export async function apiPost<T>(url: string, body?: unknown, token?: string, options?: { timeoutMs?: number }) {
+    const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
     return apiRequest<T>({
         url,
         method: "POST",
         data: body ?? {},
         timeoutMs: options?.timeoutMs,
         headers: {
-            "Content-Type": "application/json",
+            ...(isFormData ? {} : { "Content-Type": "application/json" }),
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
     });
