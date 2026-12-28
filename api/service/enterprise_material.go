@@ -63,6 +63,10 @@ func NewEnterpriseMaterial(upload UploadedStorageObject, title string) (model.En
 func GetEnterpriseMaterial(id string) (model.EnterpriseMaterial, error) {
 	return repository.GetEnterpriseMaterial(id)
 }
+
+func ListRecoverableEnterpriseMaterialAnalyses() ([]model.EnterpriseMaterial, error) {
+	return repository.ListRecoverableEnterpriseMaterialAnalyses()
+}
 func DeleteEnterpriseMaterial(id string) error { return repository.DeleteEnterpriseMaterial(id) }
 
 func normalizeEnterpriseTags(values []string) []string {

@@ -215,6 +215,9 @@ func New() *gin.Engine {
 		handler.AdminDeleteAsset(c.Writer, c.Request, c.Param("id"))
 	})
 	admin.GET("/enterprise-materials", gin.WrapF(handler.AdminEnterpriseMaterials))
+	admin.GET("/enterprise-materials/:id", func(c *gin.Context) {
+		handler.AdminGetEnterpriseMaterial(c.Writer, c.Request, c.Param("id"))
+	})
 	admin.POST("/enterprise-materials/upload", gin.WrapF(handler.AdminUploadEnterpriseMaterials))
 	admin.POST("/enterprise-materials/:id/analyze", func(c *gin.Context) {
 		handler.AdminAnalyzeEnterpriseMaterial(c.Writer, c.Request, c.Param("id"))

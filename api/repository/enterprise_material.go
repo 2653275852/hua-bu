@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"gorm.io/gorm"
+
 	"github.com/tigerowo/infinite-canvas/model"
 )
 
@@ -73,6 +75,19 @@ func GetEnterpriseMaterial(id string) (model.EnterpriseMaterial, error) {
 	var item model.EnterpriseMaterial
 	err = db.First(&item, "id = ?", id).Error
 	return item, err
+}
+
+func ListRecoverableEnterpriseMaterialAnalyses() ([]model.EnterpriseMaterial, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	var items []model.EnterpriseMaterial
+	err = db.Where("analysis_status = ?", "processing").Find(&items).Error
+	if err == gorm.ErrRecordNotFound {
+		return []model.EnterpriseMaterial{}, nil
+	}
+	return items, err
 }
 
 func DeleteEnterpriseMaterial(id string) error {

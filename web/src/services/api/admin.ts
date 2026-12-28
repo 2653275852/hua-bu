@@ -173,7 +173,11 @@ export async function uploadEnterpriseMaterials(token: string, files: File[]) {
 }
 
 export async function analyzeEnterpriseMaterial(token: string, id: string, model: string, channelId: string) {
-    return apiPost<EnterpriseMaterial>(`/huabu/api/admin/enterprise-materials/${encodeURIComponent(id)}/analyze`, { model, channelId }, token, { timeoutMs: 10 * 60 * 1000 });
+    return apiPost<EnterpriseMaterial>(`/huabu/api/admin/enterprise-materials/${encodeURIComponent(id)}/analyze`, { model, channelId }, token);
+}
+
+export async function fetchEnterpriseMaterial(token: string, id: string) {
+    return apiGet<EnterpriseMaterial>(`/huabu/api/admin/enterprise-materials/${encodeURIComponent(id)}`, undefined, token);
 }
 
 export async function reviewEnterpriseMaterial(token: string, id: string, input: Pick<EnterpriseMaterial, "description" | "tags" | "category">) {

@@ -4,7 +4,7 @@ import { DeleteOutlined, EyeOutlined, ReloadOutlined, RobotOutlined, UploadOutli
 import { Button, Card, Flex, Image, Input, Modal, Progress, Select, Space, Table, Tag, Typography, App } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { analyzeEnterpriseMaterial, deleteEnterpriseMaterial, fetchAdminSettings, fetchEnterpriseMaterials, reviewEnterpriseMaterial, uploadEnterpriseMaterials, type EnterpriseMaterial } from "@/services/api/admin";
+import { analyzeEnterpriseMaterial, deleteEnterpriseMaterial, fetchAdminSettings, fetchEnterpriseMaterial, fetchEnterpriseMaterials, reviewEnterpriseMaterial, uploadEnterpriseMaterials, type EnterpriseMaterial } from "@/services/api/admin";
 import { useUserStore } from "@/stores/use-user-store";
 
 type ModelChoice = { value: string; label: string };
@@ -65,7 +65,17 @@ export default function EnterpriseMaterialsPage() {
         const workers = Array.from({ length: Math.min(2, rows.length) }, async () => {
             while (cursor < rows.length) {
                 const item = rows[cursor++];
-                try { await analyzeEnterpriseMaterial(token, item.id, selectedModel.model, selectedModel.channelId); }
+                try {
+                    await analyzeEnterpriseMaterial(token, item.id, selectedModel.model, selectedModel.channelId);
+                    for (;;) {
+                        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+                        const current = await fetchEnterpriseMaterial(token, item.id);
+                        if (current.analysisStatus !== "processing") {
+                            if (current.analysisStatus === "failed") message.error(`${item.title} 分析失败：${current.analysisError || "模型未完成分析"}`);
+                            break;
+                        }
+                    }
+                }
                 catch (error) { message.error(`${item.title} 分析失败：${error instanceof Error ? error.message : "请求失败"}`); }
                 done += 1;
                 setProgress({ done, total: rows.length });

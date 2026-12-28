@@ -30,5 +30,6 @@ func main() {
 	handler.StartGenerationQueueWorker()
 	service.StartCompositionWorker()
 	service.StartLyricAlignmentWorker()
+	handler.StartEnterpriseMaterialAnalysisWorker()
 	log.Fatal(router.New().Run(net.JoinHostPort(config.Cfg.BindAddress, config.Cfg.Port)))
 }

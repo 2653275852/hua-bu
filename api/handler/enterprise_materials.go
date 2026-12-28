@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/tigerowo/infinite-canvas/model"
 	"github.com/tigerowo/infinite-canvas/service"
@@ -25,6 +26,39 @@ const (
 	enterpriseMaterialBodyLimit  = 1 << 30
 )
 
+type enterpriseMaterialAnalysisRequest struct {
+	ID        string
+	Model     string
+	ChannelID string
+}
+
+var enterpriseMaterialAnalysisQueue = make(chan enterpriseMaterialAnalysisRequest, 200)
+var startEnterpriseMaterialAnalysisOnce sync.Once
+
+func StartEnterpriseMaterialAnalysisWorker() {
+	startEnterpriseMaterialAnalysisOnce.Do(func() {
+		for worker := 0; worker < 2; worker++ {
+			go func() {
+				for request := range enterpriseMaterialAnalysisQueue {
+					runEnterpriseMaterialAnalysis(request)
+				}
+			}()
+		}
+		items, err := service.ListRecoverableEnterpriseMaterialAnalyses()
+		if err != nil {
+			log.Printf("enterprise material analysis recovery failed: %v", err)
+			return
+		}
+		for _, item := range items {
+			select {
+			case enterpriseMaterialAnalysisQueue <- enterpriseMaterialAnalysisRequest{ID: item.ID, Model: item.AnalysisModel, ChannelID: item.AnalysisChannelID}:
+			default:
+				log.Printf("enterprise material analysis recovery queue full")
+			}
+		}
+	})
+}
+
 func AdminEnterpriseMaterials(w http.ResponseWriter, r *http.Request) {
 	result, err := service.ListEnterpriseMaterials(parseQuery(r))
 	if err != nil {
@@ -32,6 +66,15 @@ func AdminEnterpriseMaterials(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	OK(w, result)
+}
+
+func AdminGetEnterpriseMaterial(w http.ResponseWriter, r *http.Request, id string) {
+	item, err := service.GetEnterpriseMaterial(id)
+	if err != nil {
+		FailError(w, err)
+		return
+	}
+	OK(w, item)
 }
 
 func AdminUploadEnterpriseMaterials(w http.ResponseWriter, r *http.Request) {
@@ -139,30 +182,42 @@ func AdminAnalyzeEnterpriseMaterial(w http.ResponseWriter, r *http.Request, id s
 		FailError(w, err)
 		return
 	}
+	if _, err := service.SelectModelChannelForModel(input.Model, input.ChannelID, false); err != nil {
+		Fail(w, "所选素材理解模型当前不可用")
+		return
+	}
 	item.AnalysisStatus, item.AnalysisError = "processing", ""
+	item.AnalysisModel, item.AnalysisChannelID = input.Model, input.ChannelID
 	if _, err := service.SaveEnterpriseMaterial(item); err != nil {
 		FailError(w, err)
 		return
 	}
-	result, err := analyzeEnterpriseMaterial(r.Context(), item, input.Model, input.ChannelID)
+	StartEnterpriseMaterialAnalysisWorker()
+	select {
+	case enterpriseMaterialAnalysisQueue <- enterpriseMaterialAnalysisRequest{ID: item.ID, Model: input.Model, ChannelID: input.ChannelID}:
+		OK(w, item)
+	default:
+		item.AnalysisStatus, item.AnalysisError = "failed", "素材理解队列已满，请稍后重试"
+		_, _ = service.SaveEnterpriseMaterial(item)
+		Fail(w, item.AnalysisError)
+	}
+}
+
+func runEnterpriseMaterialAnalysis(request enterpriseMaterialAnalysisRequest) {
+	item, err := service.GetEnterpriseMaterial(request.ID)
+	if err != nil {
+		return
+	}
+	result, err := analyzeEnterpriseMaterial(context.Background(), item, request.Model, request.ChannelID)
 	if err != nil {
 		item.AnalysisStatus, item.AnalysisError = "failed", err.Error()
-		_, _ = service.SaveEnterpriseMaterial(item)
-		FailError(w, err)
-		return
+	} else {
+		item.SuggestedDescription, item.SuggestedTags, item.SuggestedCategory = result.Description, result.Tags, result.Category
+		item.AnalysisStatus, item.AnalysisError = "completed", ""
 	}
-	item.SuggestedDescription = result.Description
-	item.SuggestedTags = result.Tags
-	item.SuggestedCategory = result.Category
-	item.AnalysisModel = input.Model
-	item.AnalysisChannelID = input.ChannelID
-	item.AnalysisStatus, item.AnalysisError = "completed", ""
-	saved, err := service.SaveEnterpriseMaterial(item)
-	if err != nil {
-		FailError(w, err)
-		return
+	if _, saveErr := service.SaveEnterpriseMaterial(item); saveErr != nil {
+		log.Printf("enterprise material analysis result save failed: %v", saveErr)
 	}
-	OK(w, saved)
 }
 
 type enterpriseMaterialSuggestion struct {
